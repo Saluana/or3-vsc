@@ -252,10 +252,8 @@ const applyScrollTop = (
     if (!target) return;
     const max = Math.max(
         0,
-        committedTrackHeight.value +
-            props.paddingTop +
-            props.paddingBottom -
-            target.clientHeight
+        currentCommittedScrollHeight() -
+            (viewportHeight.value || target.clientHeight)
     );
     const next = Math.max(0, Math.min(top, max));
     internalScrollOwner = owner;
@@ -263,7 +261,9 @@ const applyScrollTop = (
     internalScrollSmooth = smooth;
     if (smooth) target.scrollTo({ top: next, behavior: 'smooth' });
     else target.scrollTop = next;
-    latestScrollTop = target.scrollTop;
+    // Instant bottom writes already have the clamped model position. The
+    // scroll frame reads back the browser position if it rounded the target.
+    latestScrollTop = owner === 'bottom' && !smooth ? next : target.scrollTop;
 };
 
 // An instant write owns only the scroll event at its target; later native
@@ -408,7 +408,7 @@ const updateScrollState = (deltaY: number, isInternal: boolean) => {
     if (!target) return;
     const distance =
         currentCommittedScrollHeight() -
-        (target.scrollTop + target.clientHeight);
+        (target.scrollTop + (viewportHeight.value || target.clientHeight));
     const physicallyAtBottom = distance <= props.bottomThreshold;
     isAtBottom.value = physicallyAtBottom;
 
@@ -425,7 +425,7 @@ const updateScrollState = (deltaY: number, isInternal: boolean) => {
     }
 };
 
-const emitBoundaryTransitions = () => {
+const emitBoundaryTransitions = (distanceFromBottom?: number) => {
     const atTopNow = latestScrollTop <= MEASUREMENT_EPSILON;
     if (atTopNow && !reachedTop) emit('reachTop');
     if (!atTopNow && latestScrollTop > 1.5) reachedTop = false;
@@ -434,9 +434,10 @@ const emitBoundaryTransitions = () => {
     if (isAtBottom.value && !reachedBottom) emit('reachBottom');
     const target = container.value;
     if (target) {
-        const distance =
+        const distance = distanceFromBottom ?? (
             currentCommittedScrollHeight() -
-            (target.scrollTop + target.clientHeight);
+            (latestScrollTop + (viewportHeight.value || target.clientHeight))
+        );
         if (distance > props.bottomThreshold + 1) reachedBottom = false;
         else if (isAtBottom.value) reachedBottom = true;
     }
@@ -485,10 +486,9 @@ const finishScrolling = () => {
         Math.abs(committedTrackHeight.value - modelHeight) >=
         MEASUREMENT_EPSILON;
     if (hasUncommittedLayout) {
-        commitModelHeight(
-            captureAnchor(),
-            scrollMode === 'followingBottom'
-        );
+        const shouldFollow =
+            props.maintainBottom && scrollMode === 'followingBottom';
+        commitModelHeight(shouldFollow ? null : captureModelAnchor(), shouldFollow);
     }
     refreshStructuralScrollState();
 };
@@ -529,7 +529,10 @@ const processScrollFrame = () => {
     if (slots.__debug) debugScrollTop.value = latestScrollTop;
     emit('scroll', {
         scrollTop: latestScrollTop,
-        scrollHeight: target.scrollHeight,
+        scrollHeight: Math.max(
+            Math.round(currentCommittedScrollHeight()),
+            viewportHeight.value
+        ),
         clientHeight: viewportHeight.value,
         isAtBottom: isAtBottom.value,
     });
@@ -551,11 +554,22 @@ const onScroll = () => {
     if (!container.value) return;
     // Classify native movement before queued viewport/row work can follow.
     const top = container.value.scrollTop;
-    if (!isInternalScroll(top) && top < latestScrollTop - MEASUREMENT_EPSILON) {
+    if (
+        !scrollFrame && internalScrollOwner === 'bottom' && !internalScrollSmooth &&
+        isInternalScroll(top) && Math.abs(top - processedScrollTop) < 1
+    ) {
+        // An unchanged bottom-following range already processed this write.
+        latestScrollTop = processedScrollTop = top;
+        internalScrollOwner = null;
+        internalScrollTarget = null;
+        return;
+    }
+    const deltaY = top - latestScrollTop;
+    if (!isInternalScroll(top) && Math.abs(deltaY) > MEASUREMENT_EPSILON) {
         internalScrollOwner = null;
         internalScrollTarget = null;
         isUserScrolling = true;
-        updateScrollState(top - latestScrollTop, false);
+        if (deltaY < 0) updateScrollState(deltaY, false);
     }
     latestScrollTop = top;
     scheduleScrollFrame();
@@ -641,7 +655,6 @@ const setItemRef = (_index: number, item: T) => {
             if (previous === element) return;
             if (previous) resizeObserverManager.unobserve(previous);
             itemElements.set(key, element);
-            scheduleLayoutSettlement();
             if (observationFrame) pendingObservations.set(key, element);
             else observeRow(key, element);
         } else {
@@ -656,20 +669,18 @@ const setItemRef = (_index: number, item: T) => {
     return setter;
 };
 
-// Rows mounted during observer compensation are measured before paint, then
-// subscribed on the next frame. Observing them in the current delivery cycle
-// creates skipped notifications at the same depth and a ResizeObserver loop.
+// Defer observing rows mounted during compensation to the next frame.
+// Observing them in the current delivery cycle creates skipped notifications
+// at the same depth and a ResizeObserver loop.
 const pendingObservations = new Map<ItemKey, HTMLElement>();
 let observationFrame = 0;
 const observePendingRows = () => {
     observationFrame = 0;
     for (const [key, element] of pendingObservations) {
         if (isDestroyed || itemElements.get(key) !== element) continue;
-        queueUpdate(key, element.getBoundingClientRect().height);
         observeRow(key, element);
     }
     pendingObservations.clear();
-    if (isUpdatePending) flushUpdates();
 };
 
 const observeRow = (key: ItemKey, element: HTMLElement) => {
@@ -732,10 +743,13 @@ const flushUpdates = (recycleRows = true) => {
     measurementFrame = 0;
     isUpdatePending = false;
     if (pendingUpdates.size === 0 || isDestroyed) return;
-    if (container.value) latestScrollTop = container.value.scrollTop;
+    const shouldFollow =
+        props.maintainBottom &&
+        scrollMode === 'followingBottom' &&
+        !isUserScrolling;
     // ResizeObserver runs after layout. Capture from the old engine model so
     // an above-viewport resize restores the position from before that layout.
-    const anchor = captureModelAnchor();
+    const anchor = shouldFollow ? null : captureModelAnchor();
     const previousHeight = engine.getTotalHeight();
     let changed = false;
     for (const [key, height] of pendingUpdates) {
@@ -754,18 +768,39 @@ const flushUpdates = (recycleRows = true) => {
     }
     pendingUpdates.clear();
     if (!changed) return;
-    if (recycleRows) {
+    const pinBottom = !recycleRows && shouldFollow && !smoothBottomFrame;
+    const previousStart = startIndex.value;
+    const previousEnd = endIndex.value;
+    if (recycleRows || pinBottom) {
         updateRange();
     } else {
         offsetY.value = engine.getOffsetForIndex(startIndex.value);
         totalHeight.value = engine.getTotalHeight();
-        if (slice.value) slice.value.style.transform = `translateY(${offsetY.value + props.paddingTop}px)`;
-        scheduleScrollFrame();
     }
-    const shouldFollow =
-        props.maintainBottom &&
-        scrollMode === 'followingBottom' &&
-        !isUserScrolling;
+    if (!recycleRows && slice.value) {
+        slice.value.style.transform = `translateY(${offsetY.value + props.paddingTop}px)`;
+    }
+    if (pinBottom) {
+        const wasAtBottom = isAtBottom.value;
+        const wasScrollable = Math.round(currentCommittedScrollHeight()) > viewportHeight.value;
+        setCommittedTrackHeight(engine.getTotalHeight());
+        const scrollHeight = currentCommittedScrollHeight();
+        applyScrollTop(scrollHeight, 'bottom');
+        isAtBottom.value = true;
+        const isScrollable = Math.round(scrollHeight) > viewportHeight.value;
+        const rangeChanged = previousStart !== startIndex.value || previousEnd !== endIndex.value;
+        if (rangeChanged && !observationFrame) observationFrame = requestFrame(observePendingRows);
+        if (rangeChanged || !wasAtBottom || wasScrollable !== isScrollable) {
+            scheduleScrollFrame();
+        } else if (!scrollFrame) {
+            processedScrollTop = latestScrollTop;
+            emitPrefetchRange();
+            if (slots.__debug) debugScrollTop.value = latestScrollTop;
+        }
+        emitBoundaryTransitions(0);
+        return;
+    }
+    if (!recycleRows) scheduleScrollFrame();
     preserveOrCommitModelHeight(anchor, shouldFollow);
     // A large contraction can expose space beyond the old mounted window.
     // Fill it before paint, after restoring the anchor against the new model.
@@ -800,7 +835,9 @@ const replaceCurrentKeys = (keys: readonly ItemKey[]) => {
 };
 
 const reconcileAll = (items: readonly T[], clearMeasurements = false) => {
-    const anchor = captureAnchor();
+    const shouldFollow =
+        props.maintainBottom && scrollMode === 'followingBottom' && !isUserScrolling;
+    const anchor = shouldFollow ? null : captureAnchor();
     const keys = items.map(getItemKey);
     if (clearMeasurements) heightByKey.clear();
     pruneHeightCache(keys);
@@ -812,10 +849,6 @@ const reconcileAll = (items: readonly T[], clearMeasurements = false) => {
     lastPrefetchStart = -1;
     emitPrefetchRange();
     if (isMounted) {
-        const shouldFollow =
-            props.maintainBottom &&
-            scrollMode === 'followingBottom' &&
-            !isUserScrolling;
         preserveOrCommitModelHeight(anchor, shouldFollow);
         refreshStructuralScrollState();
         if (shouldFollow && !clearMeasurements) settleLayout(contentGeneration);
@@ -823,7 +856,9 @@ const reconcileAll = (items: readonly T[], clearMeasurements = false) => {
 };
 
 const appendItems = (items: readonly T[], from: number) => {
-    const anchor = captureAnchor();
+    const shouldFollow =
+        props.maintainBottom && scrollMode === 'followingBottom' && !isUserScrolling;
+    const anchor = shouldFollow ? null : captureAnchor();
     for (let index = from; index < items.length; index++) {
         const key = getItemKey(items[index]);
         currentKeys.push(key);
@@ -834,12 +869,7 @@ const appendItems = (items: readonly T[], from: number) => {
     lastPrefetchStart = -1;
     emitPrefetchRange();
     if (isMounted) {
-        preserveOrCommitModelHeight(
-            anchor,
-            props.maintainBottom &&
-                scrollMode === 'followingBottom' &&
-                !isUserScrolling
-        );
+        preserveOrCommitModelHeight(anchor, shouldFollow);
         refreshStructuralScrollState();
     }
 };
@@ -978,10 +1008,15 @@ const scheduleInitialBottom = (cancelOnContentMutation = false) => {
 // measured window can mount more estimated rows; settle those as well.
 const settleLayout = (generation: number, remaining = 3) => {
     void nextTick(() => {
-        if (isDestroyed || generation !== contentGeneration) return;
+        if (
+            isDestroyed ||
+            generation !== contentGeneration ||
+            isUserScrolling ||
+            isTouchActive
+        ) return;
         const start = startIndex.value;
         const end = endIndex.value;
-        refreshMeasurements();
+        measureMountedRows(true);
         if (
             remaining > 1 &&
             (startIndex.value !== start || endIndex.value !== end)
@@ -1029,22 +1064,28 @@ const resetForNewContent = () => {
 };
 
 const scrollToBottom = (opts: { smooth?: boolean } = {}) => {
-    if (!container.value) return;
+    const element = container.value;
+    if (!element) return;
     cancelSmoothBottom();
     scrollMode = 'followingBottom';
     setCommittedTrackHeight(engine.getTotalHeight());
     const target = Math.max(
         0,
-        currentCommittedScrollHeight() - container.value.clientHeight
+        currentCommittedScrollHeight() -
+            (viewportHeight.value || element.clientHeight)
     );
     if (opts.smooth && typeof requestAnimationFrame === 'function' && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-        const start = container.value.scrollTop;
+        const start = element.scrollTop;
         let started: number | undefined;
         const animate = (timestamp: number) => {
             if (isDestroyed || !container.value) return;
             started ??= timestamp;
             const progress = Math.min(1, Math.max(0, (timestamp - started) / 280));
-            const destination = Math.max(0, currentCommittedScrollHeight() - container.value.clientHeight);
+            const destination = Math.max(
+                0,
+                currentCommittedScrollHeight() -
+                    (viewportHeight.value || container.value.clientHeight)
+            );
             applyScrollTop(start + (destination - start) * (1 - (1 - progress) ** 3), 'bottom');
             internalScrollSmooth = progress < 1;
             smoothBottomFrame = progress < 1 ? requestAnimationFrame(animate) : 0;
@@ -1214,14 +1255,17 @@ const restoreScrollState = async (
     scheduleScrollFrame();
 };
 
-const refreshMeasurements = () => {
+const measureMountedRows = (onlyUnmeasured: boolean) => {
     for (const [key, element] of itemElements) {
+        if (onlyUnmeasured && heightByKey.has(key)) continue;
         const measured = element.getBoundingClientRect().height;
         if (measured > 0) queueUpdate(key, measured);
     }
     if (isUpdatePending) flushUpdates();
     else updateRange();
 };
+
+const refreshMeasurements = () => measureMountedRows(false);
 
 const reset = () => resetForNewContent();
 

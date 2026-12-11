@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { mount } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
 import { nextTick, reactive } from 'vue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import Or3Scroll from '../Or3Scroll.vue';
@@ -76,6 +76,59 @@ describe('Or3Scroll hardening behavior', () => {
             scrollTop: 300,
         });
         wrapper.unmount();
+    });
+
+    it('observes rows while scrolling in either direction and settles without reading row rects', async () => {
+        const wrapper = mount(Or3Scroll, {
+            props: {
+                items,
+                itemKey: 'id' as never,
+                estimateHeight: 50,
+                overscan: 0,
+                maintainBottom: false,
+            },
+            attachTo: document.body,
+        });
+        await flushPromises();
+        const element = wrapper.find('.or3-scroll').element as HTMLElement;
+        element.getBoundingClientRect = () =>
+            ({ top: 0, bottom: 200, height: 200 }) as DOMRect;
+        const readRowRect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect');
+        const readScrollHeight = vi.spyOn(element, 'scrollHeight', 'get');
+        try {
+            for (const [top, index, committedHeight] of [
+                [1_000, 20, 5_025],
+                [500, 10, 5_050],
+            ]) {
+                element.scrollTop = top;
+                element.dispatchEvent(new Event('scroll'));
+                await flushPromises();
+
+                const row = wrapper.get(`[data-index="${index}"]`).element;
+                const observation = observeMock.mock.calls.find(([observed]) => observed === row);
+                expect(observation).toBeDefined();
+                observation?.[1]({ borderBoxSize: [{ blockSize: 75 }] });
+                await flushPromises();
+
+                element.dispatchEvent(new Event('scrollend'));
+                await flushPromises();
+
+                expect(wrapper.get('.or3-scroll-track').attributes('style')).toContain(
+                    `height: ${committedHeight}px`
+                );
+                expect(element.scrollTop).toBe(top);
+                expect(readRowRect).not.toHaveBeenCalled();
+            }
+            expect(readScrollHeight).not.toHaveBeenCalled();
+            expect(wrapper.emitted('scroll')?.[0]?.[0]).toMatchObject({
+                scrollTop: 1_000,
+                scrollHeight: 5_000,
+            });
+        } finally {
+            readRowRect.mockRestore();
+            readScrollHeight.mockRestore();
+            wrapper.unmount();
+        }
     });
 
     it('ignores fractional public scroll indices', async () => {
@@ -345,6 +398,60 @@ describe('Or3Scroll hardening behavior', () => {
 
         expect((wrapper.find('.or3-scroll').element as HTMLElement).scrollTop).toBe(800);
         wrapper.unmount();
+    });
+
+    it('emits a scroll event when bottom-pinned growth first makes the list scrollable', async () => {
+        // Match the browser order: observer microtasks run before animation frames.
+        vi.stubEnv('MODE', 'development');
+        vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
+        const wrapper = mount(Or3Scroll, {
+            props: {
+                items: items.slice(0, 1),
+                itemKey: 'id' as never,
+                estimateHeight: 50,
+                maintainBottom: true,
+            },
+            attachTo: document.body,
+        });
+
+        try {
+            await flushPromises();
+            vi.runAllTimers();
+            const initialScrollEvents = wrapper.emitted('scroll') ?? [];
+            const scrollCount = initialScrollEvents.length;
+            expect(initialScrollEvents[scrollCount - 1]?.[0]).toMatchObject({
+                scrollHeight: 200,
+                clientHeight: 200,
+            });
+            const row = wrapper.get('.or3-scroll-item').element;
+            const observation = observeMock.mock.calls.find(([observed]) => observed === row);
+            expect(observation).toBeDefined();
+
+            observation?.[1]({ borderBoxSize: [{ blockSize: 250 }] });
+            await flushPromises();
+            vi.runAllTimers();
+
+            expect(wrapper.emitted('scroll')).toHaveLength(scrollCount + 1);
+            expect(wrapper.emitted('scroll')?.[scrollCount]?.[0]).toMatchObject({
+                scrollTop: 50,
+                scrollHeight: 250,
+                clientHeight: 200,
+                isAtBottom: true,
+            });
+
+            observation?.[1]({ borderBoxSize: [{ blockSize: 300 }] });
+            await flushPromises();
+            const element = wrapper.get('.or3-scroll').element;
+            expect(element.scrollTop).toBe(100);
+            element.dispatchEvent(new Event('scroll'));
+
+            expect(vi.getTimerCount()).toBe(0);
+            expect(wrapper.emitted('scroll')).toHaveLength(scrollCount + 1);
+        } finally {
+            wrapper.unmount();
+            vi.useRealTimers();
+            vi.unstubAllEnvs();
+        }
     });
 
     it('does not let an early native scrollend redirect a jump to bottom', async () => {
