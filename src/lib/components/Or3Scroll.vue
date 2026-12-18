@@ -86,6 +86,14 @@ let internalScrollTarget: number | null = null;
 let internalScrollSmooth = false;
 let isUserScrolling = false;
 let isTouchActive = false;
+// Writing scrollTop on iOS interrupts native deceleration. Keep the measured
+// model ahead of the physical scrollport until the entire touch gesture ends.
+let touchScrolling = false;
+const touchOffset = ref(0);
+const clearTouchOffset = () => {
+    touchScrolling = false;
+    touchOffset.value = 0;
+};
 let suppressNativeScrollEndUntil = 0;
 let isMounted = false;
 let isDestroyed = false;
@@ -180,7 +188,7 @@ type Anchor = {
 const captureModelAnchor = (): Anchor | null => {
     if (currentKeys.length === 0) return null;
     if (container.value) latestScrollTop = container.value.scrollTop;
-    const contentScrollTop = latestScrollTop - props.paddingTop;
+    const contentScrollTop = latestScrollTop + touchOffset.value - props.paddingTop;
     const index = engine.findIndexForOffset(Math.max(0, contentScrollTop));
     const key = currentKeys[index];
     if (key === undefined) return null;
@@ -275,7 +283,7 @@ const isInternalScroll = (top: number) =>
         (internalScrollTarget !== null &&
             Math.abs(top - internalScrollTarget) < 1));
 
-const restoreAnchor = (anchor: Anchor | null): boolean => {
+const restoreAnchor = (anchor: Anchor | null, recycleRows = true): boolean => {
     if (!anchor || !container.value) return false;
     let selected:
         | { point: AnchorPoint; index: number; displacement: number }
@@ -293,7 +301,14 @@ const restoreAnchor = (anchor: Anchor | null): boolean => {
         props.paddingTop +
         engine.getOffsetForIndex(selected.index) +
         selected.point.withinItem;
-    if (Math.abs(next - container.value.scrollTop) < MEASUREMENT_EPSILON) {
+    const physical = container.value.scrollTop;
+    if (touchScrolling) {
+        // The anchor already includes earlier corrections. Replace, don't add.
+        touchOffset.value = next - physical;
+        if (recycleRows) updateRange();
+        return true;
+    }
+    if (Math.abs(next - physical) < MEASUREMENT_EPSILON) {
         return true;
     }
     const previousMode = scrollMode;
@@ -304,7 +319,7 @@ const restoreAnchor = (anchor: Anchor | null): boolean => {
 };
 
 const contentScrollTop = () =>
-    Math.max(0, latestScrollTop - Math.max(0, props.paddingTop));
+    Math.max(0, latestScrollTop + touchOffset.value - Math.max(0, props.paddingTop));
 
 const followsBottom = () =>
     props.maintainBottom &&
@@ -391,10 +406,11 @@ const commitModelHeight = (
 
 const preserveOrCommitModelHeight = (
     anchor: Anchor | null,
-    followBottom: boolean
+    followBottom: boolean,
+    recycleRows = true
 ) => {
     if (isUserScrolling) {
-        restoreAnchor(anchor);
+        restoreAnchor(anchor, recycleRows);
         return;
     }
     commitModelHeight(anchor, followBottom);
@@ -462,6 +478,8 @@ const finishScrolling = () => {
         userScrollEndTimeout = null;
     }
     const endedUserControl = isUserScrolling;
+    const correction = touchOffset.value;
+    clearTouchOffset();
     isUserScrolling = false;
     suppressNativeScrollEndUntil = 0;
     if (container.value) {
@@ -485,7 +503,11 @@ const finishScrolling = () => {
     const hasUncommittedLayout =
         Math.abs(committedTrackHeight.value - modelHeight) >=
         MEASUREMENT_EPSILON;
-    if (hasUncommittedLayout) {
+    if (correction && scrollMode !== 'followingBottom') {
+        setCommittedTrackHeight(modelHeight);
+        applyScrollTop(latestScrollTop + correction, 'compensation');
+        updateRange();
+    } else if (hasUncommittedLayout) {
         const shouldFollow =
             props.maintainBottom && scrollMode === 'followingBottom';
         commitModelHeight(shouldFollow ? null : captureModelAnchor(), shouldFollow);
@@ -572,6 +594,10 @@ const onScroll = () => {
         if (deltaY < 0) updateScrollState(deltaY, false);
     }
     latestScrollTop = top;
+    // A shrinking row must not leave blank space above the first message.
+    if (touchOffset.value < 0 && top + touchOffset.value < 0) {
+        touchOffset.value = -Math.max(0, top);
+    }
     scheduleScrollFrame();
 };
 
@@ -608,6 +634,7 @@ const syncWheel = () => {
 
 const onTouchStart = () => {
     isTouchActive = true;
+    touchScrolling = true;
     onUserScrollStart();
 };
 
@@ -778,7 +805,7 @@ const flushUpdates = (recycleRows = true) => {
         totalHeight.value = engine.getTotalHeight();
     }
     if (!recycleRows && slice.value) {
-        slice.value.style.transform = `translateY(${offsetY.value + props.paddingTop}px)`;
+        slice.value.style.transform = `translateY(${offsetY.value + props.paddingTop - touchOffset.value}px)`;
     }
     if (pinBottom) {
         const wasAtBottom = isAtBottom.value;
@@ -801,7 +828,7 @@ const flushUpdates = (recycleRows = true) => {
         return;
     }
     if (!recycleRows) scheduleScrollFrame();
-    preserveOrCommitModelHeight(anchor, shouldFollow);
+    preserveOrCommitModelHeight(anchor, shouldFollow, recycleRows);
     // A large contraction can expose space beyond the old mounted window.
     // Fill it before paint, after restoring the anchor against the new model.
     // Newly mounted rows defer observation, so this cannot extend RO delivery.
@@ -1039,6 +1066,7 @@ const resetForNewContent = () => {
     }
     isUserScrolling = false;
     isTouchActive = false;
+    clearTouchOffset();
     suppressNativeScrollEndUntil = 0;
     cancelResetFrames();
     pendingUpdates.clear();
@@ -1067,6 +1095,7 @@ const scrollToBottom = (opts: { smooth?: boolean } = {}) => {
     const element = container.value;
     if (!element) return;
     cancelSmoothBottom();
+    clearTouchOffset();
     scrollMode = 'followingBottom';
     setCommittedTrackHeight(engine.getTotalHeight());
     const target = Math.max(
@@ -1126,6 +1155,7 @@ const scrollToIndex = (
         return;
     }
     cancelSmoothBottom();
+    clearTouchOffset();
     cancelResetFrames();
     const generation = ++jumpGeneration;
     const align = opts.align ?? 'start';
@@ -1228,6 +1258,7 @@ const restoreScrollState = async (
         return;
     }
     cancelSmoothBottom();
+    clearTouchOffset();
     // A restored anchor is browsing intent. Cancel any scheduled bottom
     // placement and stop later layout compensation from re-claiming the
     // viewport through followingBottom.
@@ -1487,7 +1518,7 @@ defineExpose({
             <div
                 ref="slice"
                 class="or3-scroll-slice"
-                :style="{ transform: `translateY(${offsetY + paddingTop}px)` }"
+                :style="{ transform: `translateY(${offsetY + paddingTop - touchOffset}px)` }"
             >
                 <!-- Fixed edge elements keep rows from ever becoming the slice's
                      first or last child. Otherwise WebKit restyles and relayouts

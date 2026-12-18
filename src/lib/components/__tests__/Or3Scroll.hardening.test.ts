@@ -879,6 +879,45 @@ describe('Or3Scroll hardening behavior', () => {
         wrapper.unmount();
     });
 
+    it.each([75, 35])('preserves a touch fling across measured rows of height %i', async (height) => {
+        const wrapper = mount(Or3Scroll, {
+            props: { items, itemKey: 'id' as never, estimateHeight: 50, overscan: 300, maintainBottom: false },
+            attachTo: document.body,
+        });
+        try {
+            await flushPromises();
+            const element = wrapper.get('.or3-scroll').element as HTMLElement;
+            const move = async (top: number) => {
+                element.scrollTop = top;
+                element.dispatchEvent(new Event('scroll'));
+                await flushPromises();
+            };
+            const resize = async (index: number) => {
+                const row = wrapper.get(`[data-index="${index}"]`).element;
+                const observation = observeMock.mock.calls.find(([node]) => node === row);
+                expect(observation).toBeDefined();
+                observation![1]({ borderBoxSize: [{ blockSize: height }] });
+                await flushPromises();
+            };
+            element.dispatchEvent(new Event('touchstart'));
+            await move(750);
+            await resize(13);
+            expect(element.scrollTop).toBe(750);
+            element.dispatchEvent(new Event('touchend'));
+            await move(650);
+            await resize(11);
+            expect(element.scrollTop).toBe(650);
+            await move(635);
+            element.dispatchEvent(new Event('scrollend'));
+            await flushPromises();
+            expect(element.scrollTop).toBe(635 + 2 * (height - 50));
+            element.dispatchEvent(new Event('scrollend'));
+            expect(element.scrollTop).toBe(635 + 2 * (height - 50));
+        } finally {
+            wrapper.unmount();
+        }
+    });
+
     it('does not finish touch scrolling until the touch is released', async () => {
         vi.useFakeTimers();
         try {
