@@ -25,7 +25,7 @@ const server = await createServer({
                     (_request, response) => {
                         response.setHeader('Content-Type', 'text/html');
                         response.end(
-                            '<!doctype html><html><body><div id="app"></div><script type="module" src="/tests/browser-fixture.ts"></script></body></html>'
+                            '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="app"></div><script type="module" src="/tests/browser-fixture.ts"></script></body></html>'
                         );
                     }
                 );
@@ -64,6 +64,13 @@ try {
             });
         }
     }
+    const mobile = await browser.newPage({
+        viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true,
+    });
+    await mobile.goto(page.url());
+    await mobile.waitForFunction(() => Boolean(window.__scrollTouchEdges));
+    const evidence = await mobile.evaluate(() => window.__scrollTouchEdges());
+    results.push({ touchEdges: true, passed: true, evidence });
 } finally {
     await browser?.close();
     await server.close();
@@ -74,6 +81,6 @@ try {
 }
 console.log(JSON.stringify(results, null, 2));
 assert(
-    results.length === 2 && results.every((result) => result.passed),
+    results.length === 3 && results.every((result) => result.passed),
     `Scroll regressions failed; see ${output}`
 );

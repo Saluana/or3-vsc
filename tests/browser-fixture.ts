@@ -125,3 +125,64 @@ Object.assign(window, {
         }
     }
 });
+
+// Simulate WebKit's touch and momentum phases while allowing the browser's
+// real ResizeObserver and scroll clamping to drive all layout changes.
+Object.assign(window, {
+    async __scrollTouchEdges() {
+        const root = document.querySelector<HTMLElement>('#app')!;
+        const rows = Array.from({ length: 30 }, (_, id) => ({ id }));
+        const app = createApp({
+            render: () => h(Or3Scroll, {
+                items: rows, itemKey: 'id', estimateHeight: 160, overscan: 450,
+                paddingTop: 28, paddingBottom: 160, maintainBottom: true,
+                style: 'height:580px;width:360px',
+            }, { default: ({ item }: any) => h('div', { style: 'height:160px' }, String(item.id)) }),
+        });
+        try {
+            app.mount(root);
+            await pause(200);
+            const list = root.querySelector<HTMLElement>('.or3-scroll')!;
+            const row = (index: number) =>
+                list.querySelector<HTMLElement>(`[data-index="${index}"]`)!;
+            const move = async (top: number) => {
+                list.scrollTop = top;
+                await frame();
+                await frame();
+            };
+            list.dispatchEvent(new Event('touchstart'));
+            await move(400);
+            const y = (index: number) =>
+                row(index).getBoundingClientRect().top - list.getBoundingClientRect().top;
+            const anchor = y(2);
+            row(1).style.height = '360px';
+            await frame();
+            await frame();
+            check(Math.abs(y(2) - anchor) <= 1, 'measuring an earlier row moved the anchor');
+            check(list.scrollTop === 400, 'measuring growth wrote to native scrollTop');
+            await move(0);
+            const firstY = y(0);
+            check(Math.abs(firstY - 28) <= 1, 'first message clipped at physical top');
+            list.dispatchEvent(new Event('touchend'));
+            await pause(220);
+            check(list.scrollTop === 0 && Math.abs(y(0) - 28) <= 1, 'release moved away from top');
+
+            list.dispatchEvent(new Event('touchstart'));
+            await move(list.scrollHeight - list.clientHeight - 180);
+            const before = list.scrollTop;
+            row(29).style.height = '570px';
+            await frame();
+            await frame();
+            check(list.scrollTop === before, 'tail growth moved the native viewport');
+            await move(list.scrollHeight);
+            const clearance = list.getBoundingClientRect().bottom - row(29).getBoundingClientRect().bottom;
+            check(Math.abs(clearance - 160) <= 1, 'composer obscures the growing reply');
+            list.dispatchEvent(new Event('touchend'));
+            await pause(220);
+            check(list.scrollHeight - list.clientHeight - list.scrollTop <= 1, 'release moved away from bottom');
+            return { firstY, clearance };
+        } finally {
+            app.unmount();
+        }
+    }
+});

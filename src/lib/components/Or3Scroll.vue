@@ -422,9 +422,18 @@ const currentCommittedScrollHeight = () =>
 const updateScrollState = (deltaY: number, isInternal: boolean) => {
     const target = container.value;
     if (!target) return;
-    const distance =
-        currentCommittedScrollHeight() -
-        (target.scrollTop + (viewportHeight.value || target.clientHeight));
+    const viewport = viewportHeight.value || target.clientHeight;
+    const bottom = target.scrollTop + viewport;
+    let distance = currentCommittedScrollHeight() - bottom;
+    // Keep composer clearance reachable during a streaming reply. Account for
+    // the translated rows and defer contractions until momentum settles.
+    if (touchScrolling && props.paddingBottom > 0 && distance <= viewport) {
+        const needed = engine.getTotalHeight() - touchOffset.value;
+        if (needed > committedTrackHeight.value) {
+            setCommittedTrackHeight(needed);
+            distance = currentCommittedScrollHeight() - bottom;
+        }
+    }
     const physicallyAtBottom = distance <= props.bottomThreshold;
     isAtBottom.value = physicallyAtBottom;
 
@@ -593,11 +602,19 @@ const onScroll = () => {
         isUserScrolling = true;
         if (deltaY < 0) updateScrollState(deltaY, false);
     }
-    latestScrollTop = top;
-    // A shrinking row must not leave blank space above the first message.
-    if (touchOffset.value < 0 && top + touchOffset.value < 0) {
+    // Release growth compensation over the remaining upward travel. A large
+    // resize can exceed that travel, so taper it rather than snapping the slice
+    // or writing scrollTop during momentum. Treat iOS rubber-band as the top.
+    const offset = touchOffset.value;
+    if (offset > 0 && top <= MEASUREMENT_EPSILON) {
+        touchOffset.value = 0;
+    } else if (offset > 0 && offset > top && deltaY < 0) {
+        touchOffset.value = offset * top / Math.min(offset, latestScrollTop);
+    } else if (offset < 0 && top + offset < 0) {
+        // A shrinking row must not leave blank space above the first message.
         touchOffset.value = -Math.max(0, top);
     }
+    latestScrollTop = top;
     scheduleScrollFrame();
 };
 

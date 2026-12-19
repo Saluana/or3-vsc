@@ -918,6 +918,51 @@ describe('Or3Scroll hardening behavior', () => {
         }
     });
 
+    it.each([
+        { top: 0, growth: 120, remaining: 60 },
+        { top: -15, growth: 120, remaining: 60 },
+        { top: 0.25, growth: 400, remaining: 120 },
+    ])('releases $growth px of growth at the touch boundary ($top px)', async ({ top, growth, remaining }) => {
+        const wrapper = mount(Or3Scroll, {
+            props: {
+                items, itemKey: 'id' as never, estimateHeight: 50,
+                paddingTop: 28, overscan: 600, maintainBottom: false,
+            },
+            attachTo: document.body,
+        });
+        try {
+            await flushPromises();
+            const element = wrapper.get('.or3-scroll').element as HTMLElement;
+            const move = async (position: number) => {
+                element.scrollTop = position;
+                element.dispatchEvent(new Event('scroll'));
+                await flushPromises();
+            };
+            const transform = () => wrapper.get('.or3-scroll-slice').attributes('style');
+            element.dispatchEvent(new Event('touchstart'));
+            await move(200);
+            const row = wrapper.get('[data-index="1"]').element;
+            const observation = observeMock.mock.calls.find(([node]) => node === row);
+            observation![1]({ borderBoxSize: [{ blockSize: 50 + growth }] });
+            await flushPromises();
+            expect(element.scrollTop).toBe(200);
+            expect(transform()).toContain(`translateY(${28 - growth}px)`);
+            element.dispatchEvent(new Event('touchend'));
+            await move(60);
+            expect(element.scrollTop).toBe(60);
+            expect(transform()).toContain(`translateY(${28 - remaining}px)`);
+            await move(top);
+            expect(transform()).toContain('translateY(28px)');
+            expect(element.scrollTop).toBe(top);
+            element.dispatchEvent(new Event('scrollend'));
+            await flushPromises();
+            expect(element.scrollTop).toBe(top);
+            expect(transform()).toContain('translateY(28px)');
+        } finally {
+            wrapper.unmount();
+        }
+    });
+
     it('does not finish touch scrolling until the touch is released', async () => {
         vi.useFakeTimers();
         try {
