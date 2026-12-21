@@ -20,6 +20,7 @@ export interface RangeResult {
 export class VirtualizerEngine {
     private heights: Float64Array; // Stores known heights. NaN if unknown.
     private flags: Uint8Array; // Bitmask: 1 = measured
+    private estimates: Float64Array; // Assumed height until a row is measured.
     private count: number = 0;
     private capacity: number = 0;
     private prefixSums: FenwickTree;
@@ -38,14 +39,15 @@ export class VirtualizerEngine {
         };
         this.heights = new Float64Array(0);
         this.flags = new Uint8Array(0);
+        this.estimates = new Float64Array(0);
         this.prefixSums = new FenwickTree(0);
     }
 
     /**
      * Sets the total number of items.
-     * Resizes internal storage if necessary.
+     * Resizes internal storage if necessary. `estimates` covers the added rows.
      */
-    setCount(count: number): void {
+    setCount(count: number, estimates?: readonly number[]): void {
         count = this.normalizeCount(count, 'count');
         if (count === this.count) return;
 
@@ -67,7 +69,8 @@ export class VirtualizerEngine {
         for (let i = oldCount; i < count; i++) {
             this.heights[i] = NaN;
             this.flags[i] = 0;
-            this.prefixSums.update(i, this.config.estimateHeight);
+            this.estimates[i] = this.normalizeEstimate(estimates?.[i - oldCount]);
+            this.prefixSums.update(i, this.estimates[i]);
         }
         this.count = count;
     }
@@ -88,7 +91,7 @@ export class VirtualizerEngine {
             this.flags[index] = 0;
             this.prefixSums.update(
                 index,
-                this.config.estimateHeight - previous
+                this.estimates[index] - previous
             );
             return;
         }
@@ -105,10 +108,10 @@ export class VirtualizerEngine {
 
         // Update prefix sum
         // The delta is newEffectiveHeight - oldEffectiveHeight
-        // Effective height is height if measured, else estimateHeight
+        // Effective height is height if measured, else the row's estimate
         const oldEffective = isMeasured
             ? oldHeight
-            : this.config.estimateHeight;
+            : this.estimates[index];
         const newEffective = height; // It is now measured
 
         this.prefixSums.update(index, newEffective - oldEffective);
@@ -118,7 +121,11 @@ export class VirtualizerEngine {
      * Bulk inserts items at a specific index (used for history prepend).
      * This is an expensive operation as it shifts data.
      */
-    bulkInsert(at: Index, heights: readonly number[]): void {
+    bulkInsert(
+        at: Index,
+        heights: readonly number[],
+        estimates?: readonly number[]
+    ): void {
         if (!Number.isSafeInteger(at)) {
             throw new RangeError('Insertion index must be a safe integer.');
         }
@@ -133,6 +140,7 @@ export class VirtualizerEngine {
 
         this.heights.copyWithin(at + insertCount, at, oldCount);
         this.flags.copyWithin(at + insertCount, at, oldCount);
+        this.estimates.copyWithin(at + insertCount, at, oldCount);
 
         // 2. Insert new items
         // If heights are provided, they are considered measured.
@@ -141,6 +149,7 @@ export class VirtualizerEngine {
             const h = heights[i];
             this.heights[at + i] = h;
             this.flags[at + i] = 0;
+            this.estimates[at + i] = this.normalizeEstimate(estimates?.[i]);
             if (!isNaN(h)) {
                 this.flags[at + i] = 1;
             }
@@ -151,7 +160,10 @@ export class VirtualizerEngine {
     }
 
     /** Replaces the logical list while preserving allocated capacity. */
-    replaceHeights(heights: readonly number[]): void {
+    replaceHeights(
+        heights: readonly number[],
+        estimates?: readonly number[]
+    ): void {
         this.assertHeightList(heights);
         const nextCount = heights.length;
         this.shrinkCapacityForReplacement(nextCount);
@@ -160,6 +172,7 @@ export class VirtualizerEngine {
             const height = heights[i];
             this.heights[i] = height;
             this.flags[i] = Number(!Number.isNaN(height));
+            this.estimates[i] = this.normalizeEstimate(estimates?.[i]);
         }
         for (let i = nextCount; i < this.count; i++) {
             this.heights[i] = NaN;
@@ -330,9 +343,17 @@ export class VirtualizerEngine {
         this.rebuildPrefixSums();
     }
 
-    private getEffectiveHeight(index: Index): number {
+    /** The measured height of a row, or its estimate until it is measured. */
+    getEffectiveHeight(index: Index): number {
+        if (index >= this.count) return this.config.estimateHeight;
         return (this.flags[index] & 1) === 1
             ? this.heights[index]
+            : this.estimates[index];
+    }
+
+    private normalizeEstimate(value: number | undefined): number {
+        return value !== undefined && Number.isFinite(value) && value > 0
+            ? value
             : this.config.estimateHeight;
     }
 
@@ -380,6 +401,7 @@ export class VirtualizerEngine {
         this.heights = new Float64Array(targetCapacity);
         this.heights.fill(NaN);
         this.flags = new Uint8Array(targetCapacity);
+        this.estimates = new Float64Array(targetCapacity);
         this.prefixSums = new FenwickTree(targetCapacity);
     }
 
@@ -394,9 +416,12 @@ export class VirtualizerEngine {
         nextHeights.set(this.heights.subarray(0, this.count));
         const nextFlags = new Uint8Array(nextCapacity);
         nextFlags.set(this.flags.subarray(0, this.count));
+        const nextEstimates = new Float64Array(nextCapacity);
+        nextEstimates.set(this.estimates.subarray(0, this.count));
 
         this.heights = nextHeights;
         this.flags = nextFlags;
+        this.estimates = nextEstimates;
         this.capacity = nextCapacity;
 
         const effectiveHeights = new Float64Array(nextCapacity);

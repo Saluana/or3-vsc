@@ -186,6 +186,7 @@ jumpTo('message-123', { align: 'center' });
 | `items`               | `T[]`                                     | —       | The array of data items to render.                                                                               |
 | `itemKey`             | `keyof T \| ((item: T) => string \| number)` | —       | Required stable, unique key accessor.                                                                            |
 | `estimateHeight`      | `number`                                  | `50`    | Estimated row height in pixels.                                                                                  |
+| `estimateItemHeight`  | `(item: T, index: number) => number`      | —       | Expected height of one row until it is measured, for lists whose rows differ a lot. Close estimates steady the scrollbar and let long touch flings cross unvisited rows without a position correction. Read when a row enters the list; invalid results use `estimateHeight`. |
 | `overscan`            | `number`                                  | `200`   | Extra pixels of mounted rows above and below the viewport.                                                       |
 | `prefetchOverscan`    | `number`                                  | `0`     | Extra pixels used only for `prefetchRange`; it never mounts rows or changes track height.                        |
 | `maintainBottom`      | `boolean`                                 | `true`  | Follows new tail content unless the user is browsing.                                                            |

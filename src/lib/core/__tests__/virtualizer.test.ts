@@ -288,4 +288,26 @@ describe('VirtualizerEngine', () => {
       verify();
     }
   });
+
+  it('keeps per-row estimates through growth, insertion, shrinking and invalidation', () => {
+    engine.setCount(2, [80, 120]);
+    expect(engine.getTotalHeight()).toBe(200);
+    engine.setHeight(0, 60);
+    expect(engine.getTotalHeight()).toBe(180);
+    // Clearing a measurement returns to that row's own estimate.
+    engine.setHeight(0, NaN);
+    expect(engine.getTotalHeight()).toBe(200);
+    // Growing past the initial capacity must carry the estimates across.
+    engine.setCount(40, Array.from({ length: 38 }, () => 10));
+    expect(engine.getTotalHeight()).toBe(580);
+    engine.bulkInsert(0, [NaN, 30], [70, 999]);
+    expect(engine.getOffsetForIndex(2)).toBe(100);
+    expect(engine.getEffectiveHeight(3)).toBe(120);
+    // Unusable estimates and later rows without one use the shared default.
+    engine.replaceHeights([NaN, NaN, NaN], [0, Infinity, 20]);
+    expect(engine.getTotalHeight()).toBe(120);
+    engine.setCount(1);
+    engine.setCount(3);
+    expect(engine.getTotalHeight()).toBe(150);
+  });
 });

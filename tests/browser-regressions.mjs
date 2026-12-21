@@ -71,6 +71,8 @@ try {
     await mobile.waitForFunction(() => Boolean(window.__scrollTouchEdges));
     const evidence = await mobile.evaluate(() => window.__scrollTouchEdges());
     results.push({ touchEdges: true, passed: true, evidence });
+    const hidden = await mobile.evaluate(() => window.__scrollHiddenList());
+    results.push({ hiddenList: true, passed: true, evidence: hidden });
 } finally {
     await browser?.close();
     await server.close();
@@ -81,6 +83,6 @@ try {
 }
 console.log(JSON.stringify(results, null, 2));
 assert(
-    results.length === 3 && results.every((result) => result.passed),
+    results.length === 4 && results.every((result) => result.passed),
     `Scroll regressions failed; see ${output}`
 );

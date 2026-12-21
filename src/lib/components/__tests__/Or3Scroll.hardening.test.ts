@@ -1015,6 +1015,155 @@ describe('Or3Scroll hardening behavior', () => {
         }
     });
 
+    const mountTouchList = async () => {
+        const wrapper = mount(Or3Scroll, {
+            props: {
+                items: items.slice(0, 20), itemKey: 'id' as never,
+                estimateHeight: 50, overscan: 1000, maintainBottom: false,
+            },
+            slots: { default: '<span class="content"></span>' },
+            attachTo: document.body,
+        });
+        await flushPromises();
+        const measure = async (index: number, height: number) => {
+            const row = wrapper.get(`[data-index="${index}"]`).element;
+            const observation = observeMock.mock.calls.find(([node]) => node === row);
+            observation![1]({ borderBoxSize: [{ blockSize: height }] });
+            await flushPromises();
+        };
+        return {
+            wrapper, measure,
+            element: wrapper.get('.or3-scroll').element as HTMLElement,
+            track: () => wrapper.get('.or3-scroll-track').attributes('style'),
+        };
+    };
+
+    it('ends a touch whose starting element was replaced mid-gesture', async () => {
+        vi.useFakeTimers();
+        const { wrapper, measure, element, track } = await mountTouchList();
+        try {
+            // An image finishing its load swaps the node under the finger. Its
+            // touchend then goes to the detached node and never bubbles here.
+            const touched = element.querySelector('.content')!;
+            touched.dispatchEvent(new Event('touchstart', { bubbles: true }));
+            touched.remove();
+            await measure(0, 75);
+            expect(track()).toContain('height: 1000px');
+            touched.dispatchEvent(new Event('touchend', { bubbles: true }));
+            await vi.advanceTimersByTimeAsync(140);
+            expect(track()).toContain('height: 1025px');
+        } finally {
+            wrapper.unmount();
+            vi.useRealTimers();
+        }
+    });
+
+    it('keeps the gesture active until the last finger on the list lifts', async () => {
+        vi.useFakeTimers();
+        const { wrapper, measure, element, track } = await mountTouchList();
+        try {
+            const [first, second] = element.querySelectorAll('.content');
+            const lift = (target: Element, held: Element[]) => target.dispatchEvent(
+                Object.assign(new Event('touchend', { bubbles: true }), {
+                    touches: held.map((node) => ({ target: node })),
+                })
+            );
+            first.dispatchEvent(new Event('touchstart', { bubbles: true }));
+            second.dispatchEvent(new Event('touchstart', { bubbles: true }));
+            await measure(0, 75);
+            lift(first, [second]);
+            await vi.advanceTimersByTimeAsync(300);
+            expect(track()).toContain('height: 1000px');
+            // A finger resting elsewhere on the page does not hold the list.
+            lift(second, [document.body]);
+            await vi.advanceTimersByTimeAsync(140);
+            expect(track()).toContain('height: 1025px');
+        } finally {
+            wrapper.unmount();
+            vi.useRealTimers();
+        }
+    });
+
+    it('does not settle a fling whose scroll events are held back by a long task', async () => {
+        vi.useFakeTimers();
+        const { wrapper, measure, element } = await mountTouchList();
+        try {
+            const move = async (top: number) => {
+                element.scrollTop = top;
+                element.dispatchEvent(new Event('scroll'));
+                await flushPromises();
+            };
+            element.dispatchEvent(new Event('touchstart'));
+            element.dispatchEvent(new Event('touchend'));
+            await move(600);
+            await measure(0, 75);
+            // The browser keeps moving, but no event has been delivered yet.
+            element.scrollTop = 500;
+            const settling = vi.advanceTimersByTimeAsync(140);
+            element.scrollTop = 480;
+            await settling;
+            // Settling here would have written 25px of correction mid-fling.
+            expect(element.scrollTop).toBe(480);
+            await move(470);
+            await vi.advanceTimersByTimeAsync(140);
+            expect(element.scrollTop).toBe(495);
+        } finally {
+            wrapper.unmount();
+            vi.useRealTimers();
+        }
+    });
+
+    it('keeps measured rows when the list is hidden, but accepts a real empty row', async () => {
+        const { wrapper, measure, element, track } = await mountTouchList();
+        const boxes = vi.spyOn(element, 'getClientRects');
+        try {
+            await measure(0, 75);
+            expect(track()).toContain('height: 1025px');
+            // display:none and KeepAlive detachment report every row as 0px.
+            boxes.mockReturnValue([] as unknown as DOMRectList);
+            await measure(0, 0);
+            await measure(1, 0);
+            expect(track()).toContain('height: 1025px');
+            boxes.mockReturnValue([{}] as unknown as DOMRectList);
+            await measure(1, 0);
+            expect(track()).toContain('height: 975px');
+        } finally {
+            wrapper.unmount();
+        }
+    });
+
+    it('sizes unmeasured rows from estimateItemHeight through append, prepend and reset', async () => {
+        const estimateItemHeight = (item: { id: number }) =>
+            item.id === 3 ? NaN : item.id < 0 ? 300 : 100 + item.id;
+        const initial = items.slice(0, 5);
+        const wrapper = mount(Or3Scroll, {
+            props: {
+                items: initial, itemKey: 'id' as never, estimateHeight: 50,
+                estimateItemHeight: estimateItemHeight as never,
+                maintainBottom: false, contentKey: 'a',
+            },
+            attachTo: document.body,
+        });
+        const track = () => wrapper.get('.or3-scroll-track').attributes('style');
+        try {
+            await flushPromises();
+            // 100 + 101 + 102 + the 50px fallback + 104
+            expect(track()).toContain('height: 457px');
+            const appended = [...initial, items[5]];
+            await wrapper.setProps({ items: appended });
+            await flushPromises();
+            expect(track()).toContain('height: 562px');
+            await wrapper.setProps({ items: [{ id: -1, text: 'older' }, ...appended] });
+            await flushPromises();
+            expect(track()).toContain('height: 862px');
+            await wrapper.setProps({ items: initial.slice(0, 2), contentKey: 'b' });
+            await flushPromises();
+            expect(track()).toContain('height: 201px');
+        } finally {
+            wrapper.unmount();
+        }
+    });
+
     it('treats maintainBottom=false as a suspension until physically at bottom', async () => {
         const initial = items.slice(0, 20);
         const wrapper = mount(Or3Scroll, {

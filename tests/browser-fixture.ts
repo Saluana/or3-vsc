@@ -201,3 +201,49 @@ Object.assign(window, {
         }
     }
 });
+
+// Cached views leave the document and come back. The browser reports 0px for
+// every row meanwhile, which must not replace the measured geometry.
+Object.assign(window, {
+    async __scrollHiddenList() {
+        const root = document.querySelector<HTMLElement>('#app')!;
+        const rows = Array.from({ length: 40 }, (_, id) => ({ id }));
+        const host = document.createElement('div');
+        root.append(host);
+        const app = createApp({
+            render: () => h(Or3Scroll, {
+                items: rows, itemKey: 'id', estimateHeight: 160, overscan: 600,
+                maintainBottom: true, style: 'height:580px;width:360px',
+            }, { default: ({ item }: any) => h('div', { style: `height:${300 + item.id * 7}px` }, String(item.id)) }),
+        });
+        try {
+            app.mount(host);
+            await pause(200);
+            const list = host.querySelector<HTMLElement>('.or3-scroll')!;
+            const track = list.querySelector<HTMLElement>('.or3-scroll-track')!;
+            list.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 }));
+            list.scrollTop -= 1500;
+            await pause(300);
+            const height = track.style.height;
+            const top = list.scrollTop;
+            for (const hide of [
+                () => { document.createElement('div').append(host); },
+                () => { host.style.display = 'none'; },
+            ]) {
+                hide();
+                await pause(80);
+                check(track.style.height === height, `hidden list changed its track from ${height} to ${track.style.height}`);
+                host.style.display = '';
+                root.append(host);
+                // The browser drops a detached element's offset. Its owner restores it.
+                list.scrollTop = top;
+                await pause(80);
+                check(Math.abs(list.scrollTop - top) <= 1, `position moved from ${top} to ${list.scrollTop}`);
+            }
+            return { height, top };
+        } finally {
+            app.unmount();
+            host.remove();
+        }
+    }
+});

@@ -39,6 +39,7 @@ const props = withDefaults(defineProps<Or3ScrollProps<T>>(), {
     mutationMode: 'append-prepend',
     contentKey: undefined,
     rowContentRevision: 0,
+    estimateItemHeight: undefined,
 });
 
 const emit = defineEmits<{
@@ -102,6 +103,7 @@ let scrollFrameGeneration = 0;
 let resetFrameOne = 0;
 let resetFrameTwo = 0;
 let userScrollEndTimeout: ReturnType<typeof setTimeout> | null = null;
+let scrollEndGeneration = 0;
 let contentGeneration = 0;
 let resetGeneration = 0;
 let jumpGeneration = 0;
@@ -168,6 +170,15 @@ const quantizeHeight = (height: number): number => {
             ? devicePixelRatio
             : 1;
     return Math.round(height * scale) / scale;
+};
+
+// A hidden or detached list has no box. The browser then reports every row
+// and the viewport as 0px, which says nothing about their real size.
+const isRendered = () => !!container.value?.getClientRects().length;
+
+const estimatesFor = (items: readonly T[], from = 0, to = items.length) => {
+    const estimate = props.estimateItemHeight;
+    return estimate && items.slice(from, to).map((item, i) => estimate(item, from + i));
 };
 
 const rebuildIndex = () => {
@@ -482,10 +493,7 @@ const finishScrolling = () => {
         scrollFrame = 0;
         processScrollFrame();
     }
-    if (userScrollEndTimeout) {
-        clearTimeout(userScrollEndTimeout);
-        userScrollEndTimeout = null;
-    }
+    cancelScrollEnd();
     const endedUserControl = isUserScrolling;
     const correction = touchOffset.value;
     clearTouchOffset();
@@ -524,11 +532,34 @@ const finishScrolling = () => {
     refreshStructuralScrollState();
 };
 
-const scheduleScrollEnd = () => {
+const cancelScrollEnd = () => {
+    scrollEndGeneration++;
     if (userScrollEndTimeout) clearTimeout(userScrollEndTimeout);
+    userScrollEndTimeout = null;
+};
+
+const scheduleScrollEnd = () => {
+    cancelScrollEnd();
+    const generation = scrollEndGeneration;
     userScrollEndTimeout = setTimeout(() => {
         userScrollEndTimeout = null;
-        if (!isTouchActive) finishScrolling();
+        if (isTouchActive) return;
+        if (!touchScrolling) {
+            finishScrolling();
+            return;
+        }
+        // A long task (an image decode, a big render) can hold back scroll
+        // events past this delay while a native fling is still moving, and
+        // finishing writes scrollTop, which stops it. Confirm over a frame.
+        const top = latestScrollTop;
+        requestFrame(() => {
+            if (generation !== scrollEndGeneration || isTouchActive || isDestroyed) return;
+            if (container.value && Math.abs(container.value.scrollTop - top) > MEASUREMENT_EPSILON) {
+                scheduleScrollEnd();
+                return;
+            }
+            finishScrolling();
+        });
     }, USER_SCROLL_END_DELAY);
 };
 
@@ -656,13 +687,37 @@ const syncWheel = () => {
     stopWheel = () => target.removeEventListener('wheel', onUserScrollStart);
 };
 
-const onTouchStart = () => {
+// A touch reports its end to the element it started on, even once that element
+// has left the document and can no longer bubble to the list. Images finishing
+// a load and streamed text replace nodes under a resting finger, so listen on
+// the target itself. Otherwise the gesture never ends and the list stops
+// committing row heights until the next touch.
+const touchTargets = new Set<EventTarget>();
+const releaseTouchTargets = () => {
+    for (const target of touchTargets) {
+        target.removeEventListener('touchend', onTouchEnd);
+        target.removeEventListener('touchcancel', onTouchEnd);
+    }
+    touchTargets.clear();
+};
+
+const onTouchStart = (event: TouchEvent) => {
+    const target = event.target;
+    if (target && !touchTargets.has(target)) {
+        touchTargets.add(target);
+        target.addEventListener('touchend', onTouchEnd, { passive: true });
+        target.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    }
     isTouchActive = true;
     touchScrolling = true;
     onUserScrollStart();
 };
 
-const onTouchEnd = () => {
+const onTouchEnd = (event: Event) => {
+    // Lifting one of two fingers leaves the other holding the list.
+    const touches = Array.from((event as Partial<TouchEvent>).touches ?? []);
+    if (touches.some((touch) => touchTargets.has(touch.target))) return;
+    releaseTouchTargets();
     if (!isTouchActive) return;
     isTouchActive = false;
     if (isUserScrolling || internalScrollOwner === 'jump') scheduleScrollEnd();
@@ -738,6 +793,7 @@ const observeRow = (key: ItemKey, element: HTMLElement) => {
     resizeObserverManager.observe(element, (entry) => {
         const height =
             entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
+        if (height === 0 && !isRendered()) return;
         queueUpdate(key, height);
         // Compensate geometry now; normally recycle on the next frame.
         // Large contractions also refill the range before paint.
@@ -893,7 +949,8 @@ const reconcileAll = (items: readonly T[], clearMeasurements = false) => {
     if (clearMeasurements) heightByKey.clear();
     pruneHeightCache(keys);
     engine.replaceHeights(
-        keys.map((key) => heightByKey.get(key) ?? NaN)
+        keys.map((key) => heightByKey.get(key) ?? NaN),
+        estimatesFor(items)
     );
     replaceCurrentKeys(keys);
     updateRange();
@@ -915,7 +972,7 @@ const appendItems = (items: readonly T[], from: number) => {
         currentKeys.push(key);
         indexByKey.set(key, index);
     }
-    engine.setCount(items.length);
+    engine.setCount(items.length, estimatesFor(items, from));
     updateRange();
     lastPrefetchStart = -1;
     emitPrefetchRange();
@@ -942,9 +999,11 @@ const prependItems = async (items: readonly T[], count: number, generation: numb
             heightByKey.set(record.key, heights[index]);
         }
     });
-    engine.bulkInsert(0, heights);
+    engine.bulkInsert(0, heights, estimatesFor(items, 0, count));
     currentKeys.unshift(...records.map((record) => record.key));
-    if (engine.getCount() < items.length) engine.setCount(items.length);
+    if (engine.getCount() < items.length) {
+        engine.setCount(items.length, estimatesFor(items, engine.getCount()));
+    }
     for (let index = currentKeys.length; index < items.length; index++) {
         currentKeys.push(getItemKey(items[index]));
     }
@@ -1084,12 +1143,10 @@ const resetForNewContent = () => {
     scrollFrameGeneration++;
     cancelFrame(scrollFrame);
     scrollFrame = 0;
-    if (userScrollEndTimeout) {
-        clearTimeout(userScrollEndTimeout);
-        userScrollEndTimeout = null;
-    }
+    cancelScrollEnd();
     isUserScrolling = false;
     isTouchActive = false;
+    releaseTouchTargets();
     clearTouchOffset();
     suppressNativeScrollEndUntil = 0;
     cancelResetFrames();
@@ -1187,7 +1244,7 @@ const scrollToIndex = (
     scrollMode = 'programmaticJump';
     setCommittedTrackHeight(engine.getTotalHeight());
     const estimatedHeight =
-        heightByKey.get(key) ?? engine.getMeasuredHeight(index) ?? safeEstimateHeight;
+        heightByKey.get(key) ?? engine.getEffectiveHeight(index);
     applyScrollTop(
         alignedScrollTop(index, align, estimatedHeight),
         'jump',
@@ -1210,9 +1267,7 @@ const scrollToIndex = (
                 setCommittedTrackHeight(engine.getTotalHeight());
             }
             const exactHeight =
-                heightByKey.get(key) ??
-                engine.getMeasuredHeight(currentIndex) ??
-                safeEstimateHeight;
+                heightByKey.get(key) ?? engine.getEffectiveHeight(currentIndex);
             applyScrollTop(
                 alignedScrollTop(currentIndex, align, exactHeight),
                 'jump',
@@ -1287,10 +1342,7 @@ const restoreScrollState = async (
     // placement and stop later layout compensation from re-claiming the
     // viewport through followingBottom.
     cancelResetFrames();
-    if (userScrollEndTimeout) {
-        clearTimeout(userScrollEndTimeout);
-        userScrollEndTimeout = null;
-    }
+    cancelScrollEnd();
     isUserScrolling = false;
     scrollMode = 'userBrowsing';
     internalScrollOwner = null;
@@ -1352,7 +1404,7 @@ onMounted(() => {
     if (typeof ResizeObserver !== 'undefined') {
         containerResizeObserver = new ResizeObserver((entries) => {
             const entry = entries[entries.length - 1];
-            if (!entry) return;
+            if (!entry || (entry.contentRect.height === 0 && !isRendered())) return;
             pendingViewportHeight = entry.contentRect.height;
             if (viewportResizeFrame) return;
             viewportResizeFrame = requestFrame(() => {
@@ -1411,7 +1463,8 @@ onUnmounted(() => {
     cancelFrame(scrollFrame);
     scrollFrame = 0;
     cancelResetFrames();
-    if (userScrollEndTimeout) clearTimeout(userScrollEndTimeout);
+    cancelScrollEnd();
+    releaseTouchTargets();
     containerResizeObserver?.disconnect();
     cancelFrame(viewportResizeFrame);
     viewportResizeFrame = 0;
@@ -1519,8 +1572,6 @@ defineExpose({
         class="or3-scroll"
         @scroll.passive="onScroll"
         @touchstart.passive="onTouchStart"
-        @touchend.passive="onTouchEnd"
-        @touchcancel.passive="onTouchEnd"
         @mousedown.passive="onUserScrollStart"
         @keydown="onKeyDown"
         @scrollend.passive="onNativeScrollEnd"

@@ -23,6 +23,13 @@ export interface Or3ScrollViewState {
 export interface Or3ScrollProps<T> {
     items: T[];
     estimateHeight?: number;
+    /**
+     * Expected height of one row, used until it is measured. Estimates close
+     * to the real heights keep the scrollbar steady and let a long touch fling
+     * cross unvisited rows without a position correction. Read when a row
+     * enters the list; an invalid result falls back to `estimateHeight`.
+     */
+    estimateItemHeight?: (item: T, index: number) => number;
     overscan?: number;
     prefetchOverscan?: number;
     itemKey: keyof T | ((item: T) => Or3ScrollItemKey);

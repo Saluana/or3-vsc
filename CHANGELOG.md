@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.9] - 2026-12-21
+
+### Added
+
+-   `estimateItemHeight` prop: an expected height per row, used until the row is
+    measured. Close estimates steady the scrollbar and keep a long touch fling
+    from exhausting the estimated track, which needs a mid-fling correction.
+
+### Fixed
+
+-   A touch now ends even if the element it started on was replaced during the
+    gesture, for example by an image finishing its load or by streamed text.
+    Previously the list stayed in its touch state and stopped committing row
+    heights until the next touch. Lifting one of two fingers no longer ends the
+    gesture either.
+-   Hiding or detaching the list (`display: none`, `KeepAlive`) no longer records
+    every mounted row and the viewport as 0px, which lost the reading position
+    and made the list re-measure when shown again.
+-   A long task during a touch fling can no longer be mistaken for the end of
+    the scroll, which wrote `scrollTop` and stopped native momentum.
+
 ## [0.1.8] - 2026-12-21
 
 ### Fixed
