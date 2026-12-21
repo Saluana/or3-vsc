@@ -87,7 +87,7 @@ let internalScrollSmooth = false;
 let isUserScrolling = false;
 let isTouchActive = false;
 // Writing scrollTop on iOS interrupts native deceleration. Keep the measured
-// model ahead of the physical scrollport until the entire touch gesture ends.
+// model ahead of the physical scrollport until settling or running out of track.
 let touchScrolling = false;
 const touchOffset = ref(0);
 const clearTouchOffset = () => {
@@ -602,14 +602,21 @@ const onScroll = () => {
         isUserScrolling = true;
         if (deltaY < 0) updateScrollState(deltaY, false);
     }
-    // Release growth compensation over the remaining upward travel. A large
-    // resize can exceed that travel, so taper it rather than snapping the slice
-    // or writing scrollTop during momentum. Treat iOS rubber-band as the top.
+    // Keep the correction constant: tapering it multiplies native movement
+    // as tall rows enter the window. Only transfer it to the scrollport
+    // when we are within two scroll steps of exhausting the old track.
     const offset = touchOffset.value;
     if (offset > 0 && top <= MEASUREMENT_EPSILON) {
+        // A direct jump or iOS rubber-band has already reached the top.
         touchOffset.value = 0;
-    } else if (offset > 0 && offset > top && deltaY < 0) {
-        touchOffset.value = offset * top / Math.min(offset, latestScrollTop);
+    } else if (offset > MEASUREMENT_EPSILON && deltaY < 0 && top <= -2 * deltaY) {
+        // Swap translation for the same amount of scroll before paint.
+        // Keep touch tracking active for further measurements in this fling.
+        setCommittedTrackHeight(engine.getTotalHeight());
+        touchOffset.value = 0;
+        applyScrollTop(top + offset, 'compensation');
+        scheduleScrollFrame();
+        return;
     } else if (offset < 0 && top + offset < 0) {
         // A shrinking row must not leave blank space above the first message.
         touchOffset.value = -Math.max(0, top);

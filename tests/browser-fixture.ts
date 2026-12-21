@@ -160,6 +160,21 @@ Object.assign(window, {
             await frame();
             check(Math.abs(y(2) - anchor) <= 1, 'measuring an earlier row moved the anchor');
             check(list.scrollTop === 400, 'measuring growth wrote to native scrollTop');
+            // Two image-sized corrections during one gesture. Check screen
+            // coordinates across the handoff as scrollTop itself can change.
+            row(0).style.height = '560px';
+            await frame();
+            await frame();
+            check(Math.abs(y(2) - anchor) <= 1, 'second image moved the anchor');
+            const travel: number[] = [];
+            for (let step = 0; step < 12; step++) {
+                const beforeY = y(2);
+                await move(list.scrollTop - 36);
+                const distance = y(2) - beforeY;
+                travel.push(distance);
+                check(Math.abs(distance - 36) <= 1, `image fling moved ${distance}px for a 36px step`);
+            }
+            check(Math.abs(list.scrollTop - 568) <= 1, 'lost accumulated image height');
             await move(0);
             const firstY = y(0);
             check(Math.abs(firstY - 28) <= 1, 'first message clipped at physical top');
@@ -180,7 +195,7 @@ Object.assign(window, {
             list.dispatchEvent(new Event('touchend'));
             await pause(220);
             check(list.scrollHeight - list.clientHeight - list.scrollTop <= 1, 'release moved away from bottom');
-            return { firstY, clearance };
+            return { firstY, clearance, travel };
         } finally {
             app.unmount();
         }

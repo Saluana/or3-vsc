@@ -919,10 +919,10 @@ describe('Or3Scroll hardening behavior', () => {
     });
 
     it.each([
-        { top: 0, growth: 120, remaining: 60 },
-        { top: -15, growth: 120, remaining: 60 },
-        { top: 0.25, growth: 400, remaining: 120 },
-    ])('releases $growth px of growth at the touch boundary ($top px)', async ({ top, growth, remaining }) => {
+        { top: 0, growth: 120, handoff: true },
+        { top: -15, growth: 120 },
+        { top: 0.25, growth: 400 },
+    ])('releases $growth px of growth at the touch boundary ($top px)', async ({ top, growth, handoff }) => {
         const wrapper = mount(Or3Scroll, {
             props: {
                 items, itemKey: 'id' as never, estimateHeight: 50,
@@ -948,9 +948,19 @@ describe('Or3Scroll hardening behavior', () => {
             expect(element.scrollTop).toBe(200);
             expect(transform()).toContain(`translateY(${28 - growth}px)`);
             element.dispatchEvent(new Event('touchend'));
-            await move(60);
-            expect(element.scrollTop).toBe(60);
-            expect(transform()).toContain(`translateY(${28 - remaining}px)`);
+            // Once growth exceeds the remaining scroll distance, each 20px
+            // momentum step must still move the content by exactly 20px.
+            for (let y = 180; y >= 60; y -= 20) {
+                await move(y);
+                expect(element.scrollTop).toBe(y);
+                expect(transform()).toContain(`translateY(${28 - growth}px)`);
+            }
+            // Also cover a direct jump or rubber-band before the handoff.
+            if (handoff) {
+                await move(40);
+                expect(element.scrollTop).toBe(40 + growth);
+                expect(transform()).toContain('translateY(28px)');
+            }
             await move(top);
             expect(transform()).toContain('translateY(28px)');
             expect(element.scrollTop).toBe(top);

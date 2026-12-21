@@ -362,6 +362,12 @@ range is refilled before paint after restoring the visible anchor. Rows mounted
 by this refill are measured before paint and subscribed to ResizeObserver on the next frame
 to avoid undelivered-notification loops.
 
+During touch scrolling, growth above the viewport is held as a translation
+so newly measured images do not speed up the gesture. The scroller transfers
+that translation to the native scroll position at rest or when the original
+track is within two scroll steps of its top. A direct jump to the top still
+reveals the first row.
+
 Run `bun run test:browser` for repeatable collapse and anchor regressions in
 Chromium, or set `SCROLL_BROWSER=webkit` for WebKit. JSON receipts and failure
 screenshots are written to `artifacts/browser-regressions/` (override with
