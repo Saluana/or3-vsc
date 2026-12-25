@@ -50,5 +50,6 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
+    maxWorkers: process.env.CI ? undefined : (Number(process.env.VITEST_MAX_WORKERS) || 4),
   },
 })
