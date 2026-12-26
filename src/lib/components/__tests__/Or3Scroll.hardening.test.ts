@@ -554,6 +554,92 @@ describe('Or3Scroll hardening behavior', () => {
         wrapper.unmount();
     });
 
+    it.each([9, 7, 2, 0])('forgets removed measurements when keeping %i of 10 rows', async (count) => {
+        const initial = items.slice(0, 10);
+        const wrapper = mount(Or3Scroll, {
+            props: {
+                items: initial, itemKey: 'id' as never, estimateHeight: 50,
+                overscan: 700, maintainBottom: false, prefetchOverscan: 700,
+            },
+            attachTo: document.body,
+        });
+        const track = () => wrapper.get('.or3-scroll-track').attributes('style');
+        const observe = (index: number) => {
+            const row = wrapper.get(`[data-index="${index}"]`).element;
+            const callback = observeMock.mock.calls.find(([el]) => el === row)?.[1];
+            return { row, measure: (blockSize: number) => callback({ borderBoxSize: [{ blockSize }] }) };
+        };
+        try {
+            await flushPromises();
+            const first = observe(0);
+            const last = observe(9);
+            first.measure(65);
+            last.measure(90);
+            await flushPromises();
+            expect(track()).toContain('height: 555px');
+
+            // Hold both observer and frame flushes across removal and key reuse.
+            const queued: VoidFunction[] = [];
+            const microtask = vi.spyOn(globalThis, 'queueMicrotask').mockImplementation(
+                (callback) => { queued.push(callback); }
+            );
+            try {
+                first.measure(70);
+                last.measure(110);
+                await wrapper.setProps({ items: initial.slice(0, count) });
+                expect(unobserveMock).toHaveBeenCalledWith(last.row);
+                if (count) {
+                    expect(track()).toContain(`height: ${count * 50 + 15}px`);
+                    const events = wrapper.emitted('prefetchRange')!;
+                    expect(events[events.length - 1][0]).toEqual({ startIndex: 0, endIndex: count - 1 });
+                }
+                await wrapper.setProps({ items: initial });
+            } finally {
+                microtask.mockRestore();
+            }
+            queued.forEach((callback) => callback());
+            await flushPromises();
+            expect(track()).toContain(`height: ${count ? 520 : 500}px`);
+            const replacement = observe(9);
+            expect(replacement.row).not.toBe(last.row);
+            replacement.measure(90);
+            await flushPromises();
+            expect(track()).toContain(`height: ${count ? 560 : 540}px`);
+        } finally {
+            wrapper.unmount();
+        }
+    });
+
+    it('keeps following or browsing through tail deletion and re-append', async () => {
+        const wrapper = mount(Or3Scroll, {
+            props: { items, itemKey: 'id' as never, estimateHeight: 50, maintainBottom: true },
+            attachTo: document.body,
+        });
+        const element = wrapper.get('.or3-scroll').element as HTMLElement;
+        const short = items.slice(0, -1);
+        try {
+            await flushPromises();
+            expect(element.scrollTop).toBe(4800);
+            await wrapper.setProps({ items: short });
+            await wrapper.setProps({ items });
+            await flushPromises();
+            expect(element.scrollTop).toBe(4800);
+
+            element.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 }));
+            element.scrollTop = 2115;
+            element.dispatchEvent(new Event('scroll'));
+            await flushPromises();
+            element.dispatchEvent(new Event('scrollend'));
+            await wrapper.setProps({ items: short });
+            expect(element.scrollTop).toBe(2115);
+            await wrapper.setProps({ items });
+            await flushPromises();
+            expect(element.scrollTop).toBe(2115);
+        } finally {
+            wrapper.unmount();
+        }
+    });
+
     it('keeps the committed track height stable while an active gesture truncates rows', async () => {
         const initial = items.slice(0, 20);
         const wrapper = mount(Or3Scroll, {
