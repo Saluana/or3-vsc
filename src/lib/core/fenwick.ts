@@ -75,7 +75,7 @@ export class FenwickTree {
   }
 
   /**
-   * Builds the tree from an array of values in O(n)
+   * Clears the full tree, then builds from the supplied prefix.
    */
   build(values: Float64Array | number[]): void {
     this.tree.fill(0);
@@ -88,9 +88,16 @@ export class FenwickTree {
       this.tree[i + 1] = values[i];
     }
 
-    // Propagate through the complete capacity. Zero-valued tail cells still
-    // need their ancestors populated when `values` is shorter than capacity.
-    for (let i = 1; i <= this.capacity; i++) {
+    for (let i = 1; i < n; i++) {
+      const parent = i + (i & -i);
+      if (parent <= this.capacity) {
+        this.tree[parent] += this.tree[i];
+      }
+    }
+
+    // Beyond n, only ancestors of n span any supplied values. Forward
+    // their partial sums in the same order as a zero-padded build.
+    for (let i = n; i > 0 && i < this.capacity; i += i & -i) {
       const parent = i + (i & -i);
       if (parent <= this.capacity) {
         this.tree[parent] += this.tree[i];
