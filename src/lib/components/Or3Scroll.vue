@@ -941,11 +941,15 @@ const replaceCurrentKeys = (keys: readonly ItemKey[]) => {
     rebuildIndex();
 };
 
-const reconcileAll = (items: readonly T[], clearMeasurements = false) => {
+const reconcileAll = (
+    items: readonly T[],
+    clearMeasurements = false,
+    watchedKeys?: ItemKey[]
+) => {
     const shouldFollow =
         props.maintainBottom && scrollMode === 'followingBottom' && !isUserScrolling;
     const anchor = shouldFollow ? null : captureAnchor();
-    const keys = items.map(getItemKey);
+    const keys = watchedKeys ?? items.map(getItemKey);
     if (clearMeasurements) heightByKey.clear();
     pruneHeightCache(keys);
     engine.replaceHeights(
@@ -1015,22 +1019,25 @@ const prependItems = async (items: readonly T[], count: number, generation: numb
     refreshStructuralScrollState();
 };
 
-const syncItems = async () => {
+const syncItems = async (watchedKeys?: ItemKey[]) => {
     const generation = ++contentGeneration;
     const items = props.items;
     const nextCount = items.length;
     const oldCount = currentKeys.length;
 
     if (oldCount === 0) {
-        reconcileAll(items);
+        reconcileAll(items, false, watchedKeys);
         return;
     }
-    if (props.mutationMode === 'arbitrary') {
+    if (watchedKeys) {
         // Parent renders can replace the itemKey function without changing any
         // keys. Reconciliation here would capture already-resized DOM against
         // the old height model before ResizeObserver can compensate it.
-        if (nextCount === oldCount && items.every((item, index) => getItemKey(item) === currentKeys[index])) return;
-        reconcileAll(items);
+        if (
+            nextCount === oldCount &&
+            watchedKeys.every((key, index) => key === currentKeys[index])
+        ) return;
+        reconcileAll(items, false, watchedKeys);
         return;
     }
     if (nextCount === 0) {
@@ -1481,9 +1488,9 @@ watch(
         const items = props.items;
         return props.mutationMode === 'arbitrary'
             ? items.map(getItemKey)
-            : [items, items.length];
+            : { items, length: items.length };
     },
-    () => void syncItems(),
+    (value) => void syncItems(Array.isArray(value) ? value : undefined),
     { immediate: true }
 );
 
