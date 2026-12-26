@@ -27,6 +27,20 @@ describe('FenwickTree', () => {
     expect(ft.lowerBound(2)).toBe(1);
   });
 
+  it('preserves every prefix across suffix cuts in an underfilled tree', () => {
+    const values = [2, 0, 3, 1, 0, 5, 7, 4, 2, 6, 0, 8, 1];
+    const ft = new FenwickTree(33);
+    for (let count = 0; count < values.length; count++) {
+      ft.build(values);
+      ft.truncate(count, values.length);
+      let sum = 0;
+      for (let i = 0; i < ft.getCapacity(); i++) {
+        if (i < count) sum += values[i];
+        expect(ft.query(i)).toBe(sum);
+      }
+    }
+  });
+
   it('should update values', () => {
     const ft = new FenwickTree(5);
     ft.build(new Float64Array([1, 1, 1, 1, 1]));

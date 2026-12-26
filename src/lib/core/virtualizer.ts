@@ -56,11 +56,9 @@ export class VirtualizerEngine {
         // Shrink without releasing capacity. Removed values must be cleared from
         // the Fenwick tree so later growth cannot resurrect stale measurements.
         if (count < oldCount) {
-            for (let i = count; i < oldCount; i++) {
-                this.prefixSums.update(i, -this.getEffectiveHeight(i));
-                this.heights[i] = NaN;
-                this.flags[i] = 0;
-            }
+            this.prefixSums.truncate(count, oldCount);
+            this.heights.fill(NaN, count, oldCount);
+            this.flags.fill(0, count, oldCount);
             this.count = count;
             return;
         }

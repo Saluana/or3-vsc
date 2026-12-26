@@ -24,6 +24,32 @@ describe('VirtualizerEngine', () => {
     });
   });
 
+  it('retains mixed prefixes and clears spare ancestors through repeated cuts', () => {
+    engine.setCount(4096, [7, 9, 2.5]);
+    engine.setHeight(0, 11);
+    engine.setHeight(1, 0);
+    engine.setHeight(3, 2 ** 60);
+    engine.setCount(73);
+    engine.setCount(3);
+    expect(engine.getCapacity()).toBe(4096);
+    expect(engine.getMeasuredHeight(1)).toBe(0);
+    expect(engine.findIndexForOffset(11)).toBe(2);
+
+    engine.setCount(4096, [4]);
+    expect(engine.getMeasuredHeight(3)).toBeUndefined();
+    expect(engine.getOffsetForIndex(4)).toBe(17.5);
+    expect(engine.findIndexForOffset(13.5)).toBe(3);
+    expect(engine.getTotalHeight()).toBe(17.5 + 4092 * 50);
+
+    engine.setCount(4095);
+    engine.resetHeights();
+    expect(engine.getTotalHeight()).toBe(22.5 + 4091 * 50);
+    engine.setCount(0);
+    expect(engine.getCapacity()).toBe(4096);
+    engine.setCount(4096);
+    expect(engine.getTotalHeight()).toBe(4096 * 50);
+  });
+
   it('should use estimated heights initially', () => {
     engine.setCount(10); // 10 * 50 = 500px total
     expect(engine.getTotalHeight()).toBe(500);
