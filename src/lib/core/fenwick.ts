@@ -98,6 +98,36 @@ export class FenwickTree {
     }
   }
 
+  /** Drop a suffix in O(removed + log capacity). Assumes rows beyond oldCount are zero. */
+  truncate(count: number, oldCount: number): void {
+    this.assertIndex(count);
+    this.assertIndex(oldCount - 1);
+    if (count >= oldCount) return;
+
+    // For a single removal the rebuild below overwrites every affected cell.
+    if (oldCount > count + 1) {
+      this.tree.fill(0, count + 1, oldCount);
+      // Clear the last old row and its ancestors, even in spare capacity.
+      for (let i = oldCount; i <= this.capacity; i += i & -i) {
+        this.tree[i] = 0;
+      }
+    }
+
+    // Rebuild ancestors of the first removed row from intact prefix blocks.
+    // Their ranges are nested, so consume each block once. Subtracting the
+    // discarded sum could lose a small retained height beside a huge one.
+    let cursor = count;
+    let sum = 0;
+    for (let i = count + 1; i <= this.capacity; i += i & -i) {
+      const start = i - (i & -i);
+      while (cursor > start) {
+        sum += this.tree[cursor];
+        cursor -= cursor & -cursor;
+      }
+      this.tree[i] = sum;
+    }
+  }
+
   /**
    * Adds delta to the element at index.
    * @param index 0-based index

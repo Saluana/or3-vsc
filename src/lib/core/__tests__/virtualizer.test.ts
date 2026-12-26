@@ -25,6 +25,78 @@ describe('VirtualizerEngine', () => {
     });
   });
 
+  it('retains mixed prefixes and clears spare ancestors through repeated cuts', () => {
+    engine.setCount(4096, [7, 9, 2.5]);
+    engine.setHeight(0, 11);
+    engine.setHeight(1, 0);
+    engine.setHeight(3, 2 ** 60);
+    engine.setCount(73);
+    engine.setCount(3);
+    expect(engine.getCapacity()).toBe(4096);
+    expect(engine.getMeasuredHeight(1)).toBe(0);
+    expect(engine.findIndexForOffset(11)).toBe(2);
+
+    engine.setCount(4096, [4]);
+    expect(engine.getMeasuredHeight(3)).toBeUndefined();
+    expect(engine.getOffsetForIndex(4)).toBe(17.5);
+    expect(engine.findIndexForOffset(13.5)).toBe(3);
+    expect(engine.getTotalHeight()).toBe(17.5 + 4092 * 50);
+
+    engine.setCount(4095);
+    engine.resetHeights();
+    expect(engine.getTotalHeight()).toBe(22.5 + 4091 * 50);
+    engine.setCount(0);
+    expect(engine.getCapacity()).toBe(4096);
+    engine.setCount(4096);
+    expect(engine.getTotalHeight()).toBe(4096 * 50);
+  });
+
+  it('matches a row model through mixed trims, measurements, resets and regrowth', () => {
+    const rows: { estimate: number; measured?: number }[] = [];
+    const sizes = [128, 93, 17, 31, 30, 64, 63, 9, 10, 4, 127, 128, 0, 7, 3, 128];
+    for (const [step, size] of sizes.entries()) {
+      const added = Array.from({ length: Math.max(0, size - rows.length) },
+        (_, i) => 1.5 + (i + step) % 7);
+      engine.setCount(size, added);
+      rows.push(...added.map(estimate => ({ estimate })));
+      rows.length = size;
+      expect(engine.getCapacity()).toBe(128);
+
+      if (step % 5 === 4) {
+        engine.resetHeights();
+        for (const row of rows) delete row.measured;
+      }
+      for (let i = step % 3; i < size; i += 5) {
+        const height = i % 2 ? 0 : 3.25 + step;
+        engine.setHeight(i, height);
+        rows[i].measured = height;
+      }
+
+      let offset = 0;
+      for (const [i, row] of rows.entries()) {
+        const height = row.measured ?? row.estimate;
+        expect(engine.getMeasuredHeight(i)).toBe(row.measured);
+        expect(engine.getOffsetForIndex(i)).toBe(offset);
+        if (height > 0) {
+          if (offset > 0) expect(engine.findIndexForOffset(offset)).toBe(i);
+          expect(engine.findIndexForOffset(offset + height / 2)).toBe(i);
+        }
+        offset += height;
+      }
+      expect(engine.getTotalHeight()).toBe(offset);
+      expect(engine.findIndexForOffset(offset)).toBe(Math.max(0, size - 1));
+    }
+  });
+
+  it('drops a single huge last height without cancelling the retained prefix', () => {
+    engine.setCount(16);
+    engine.setHeight(15, 2 ** 60);
+    engine.setCount(15);
+    engine.setCount(16, [7]);
+    expect(engine.getTotalHeight()).toBe(757);
+    expect(engine.findIndexForOffset(750)).toBe(15);
+  });
+
   it('should use estimated heights initially', () => {
     engine.setCount(10); // 10 * 50 = 500px total
     expect(engine.getTotalHeight()).toBe(500);

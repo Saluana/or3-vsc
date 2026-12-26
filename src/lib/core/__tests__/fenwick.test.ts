@@ -27,6 +27,25 @@ describe('FenwickTree', () => {
     expect(ft.lowerBound(2)).toBe(1);
   });
 
+  it('matches naive prefixes for every cut and occupancy across capacity boundaries', () => {
+    for (const capacity of [15, 16, 17, 33, 64]) {
+      const ft = new FenwickTree(capacity);
+      const values = Array.from({ length: capacity }, (_, i) => (i * 7 % 13) / 2);
+      for (let size = 1; size <= capacity; size++) {
+        for (let count = 0; count < size; count++) {
+          ft.build(values.slice(0, size));
+          ft.truncate(count, size);
+          let sum = 0;
+          const expected = values.map((v, i) => {
+            if (i < count) sum += v;
+            return sum;
+          });
+          expect(values.map((_, i) => ft.query(i))).toEqual(expected);
+        }
+      }
+    }
+  });
+
   it('should update values', () => {
     const ft = new FenwickTree(5);
     ft.build(new Float64Array([1, 1, 1, 1, 1]));
