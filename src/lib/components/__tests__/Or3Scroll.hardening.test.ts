@@ -2,6 +2,7 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { nextTick, reactive } from 'vue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { VirtualizerEngine } from '../../core/virtualizer';
 import Or3Scroll from '../Or3Scroll.vue';
 
 const { observeMock, unobserveMock } = vi.hoisted(() => ({
@@ -371,6 +372,50 @@ describe('Or3Scroll hardening behavior', () => {
         expect((wrapper.find('.or3-scroll').element as HTMLElement).scrollTop).toBe(0);
         wrapper.unmount();
     });
+
+    it.each(['append-prepend', 'arbitrary'] as const)(
+        'rebuilds once per content switch in %s mode',
+        async (mutationMode) => {
+            const replace = vi.spyOn(VirtualizerEngine.prototype, 'replaceHeights');
+            const wrapper = mount(Or3Scroll, {
+                props: {
+                    items: items.slice(0, 20),
+                    itemKey: 'id' as never,
+                    mutationMode,
+                    maintainBottom: false,
+                    contentKey: 'a',
+                    prefetchOverscan: 100,
+                },
+                slots: { default: '<template #default="{ item }">{{ item.text }}</template>' },
+            });
+            try {
+                await nextTick();
+                expect(replace).toHaveBeenCalledTimes(1);
+                const before = wrapper.emitted('prefetchRange')?.length ?? 0;
+                // The old first key now occurs far below the new first row.
+                await wrapper.setProps({
+                    items: [...items.slice(20, 40), items[0], items[40]],
+                    contentKey: undefined,
+                });
+                expect(replace).toHaveBeenCalledTimes(2);
+                expect(wrapper.emitted('prefetchRange')).toHaveLength(before + 1);
+                expect(wrapper.get('.or3-scroll').element.scrollTop).toBe(0);
+                expect(wrapper.get('.or3-scroll-item').text()).toBe('20');
+
+                await wrapper.setProps({ items: items.slice(41, 61), contentKey: 'b' });
+                expect(replace).toHaveBeenCalledTimes(3);
+                expect(wrapper.get('.or3-scroll-item').text()).toBe('41');
+                await wrapper.setProps({ items: items.slice(61, 81) });
+                expect(replace).toHaveBeenCalledTimes(4);
+                expect(wrapper.get('.or3-scroll-item').text()).toBe('61');
+                await wrapper.setProps({ contentKey: 'c' });
+                expect(replace).toHaveBeenCalledTimes(5);
+            } finally {
+                wrapper.unmount();
+                replace.mockRestore();
+            }
+        }
+    );
 
     it('establishes the initial bottom after contentKey and items change together', async () => {
         const wrapper = mount(Or3Scroll, {

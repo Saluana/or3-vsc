@@ -105,6 +105,7 @@ let resetFrameTwo = 0;
 let userScrollEndTimeout: ReturnType<typeof setTimeout> | null = null;
 let scrollEndGeneration = 0;
 let contentGeneration = 0;
+let activeContentKey = props.contentKey;
 let resetGeneration = 0;
 let jumpGeneration = 0;
 let reachedTop = false;
@@ -944,7 +945,8 @@ const replaceCurrentKeys = (keys: readonly ItemKey[]) => {
 const reconcileAll = (items: readonly T[], clearMeasurements = false) => {
     const shouldFollow =
         props.maintainBottom && scrollMode === 'followingBottom' && !isUserScrolling;
-    const anchor = shouldFollow ? null : captureAnchor();
+    // A reused key in a new epoch must not pull browsing away from the top.
+    const anchor = shouldFollow || clearMeasurements ? null : captureAnchor();
     const keys = items.map(getItemKey);
     if (clearMeasurements) heightByKey.clear();
     pruneHeightCache(keys);
@@ -1016,6 +1018,10 @@ const prependItems = async (items: readonly T[], count: number, generation: numb
 };
 
 const syncItems = async () => {
+    // The content watcher will rebuild from the same props. Match Vue's
+    // Object.is change check and the watcher's strict comparison for ±0.
+    if (activeContentKey !== props.contentKey && !Object.is(activeContentKey, props.contentKey)) return;
+
     const generation = ++contentGeneration;
     const items = props.items;
     const nextCount = items.length;
@@ -1137,6 +1143,7 @@ const settleLayout = (generation: number, remaining = 3) => {
 };
 
 const resetForNewContent = () => {
+    activeContentKey = props.contentKey;
     cancelSmoothBottom();
     contentGeneration++;
     jumpGeneration++;
