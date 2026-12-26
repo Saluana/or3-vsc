@@ -926,6 +926,7 @@ const flushUpdates = (recycleRows = true) => {
 };
 
 const pruneHeightCache = (keys: readonly ItemKey[]) => {
+    if (heightByKey.size === 0 && itemRefSetters.size === 0) return;
     const retained = new Set(keys);
     for (const key of heightByKey.keys()) {
         if (!retained.has(key)) heightByKey.delete(key);
