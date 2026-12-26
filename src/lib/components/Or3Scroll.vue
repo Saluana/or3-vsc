@@ -1425,15 +1425,22 @@ let containerResizeObserver: ResizeObserver | null = null;
 let viewportResizeFrame = 0;
 let pendingViewportHeight = 0;
 
+const captureLayoutChange = () => {
+    const followBottom = props.maintainBottom && scrollMode === 'followingBottom';
+    if (!followBottom) return { anchor: captureAnchor(), followBottom };
+
+    // The browser may have clamped scrollTop before delivering a scroll event.
+    // Keep captureAnchor's position sync without measuring rows we won't restore.
+    if (currentKeys.length && container.value) latestScrollTop = container.value.scrollTop;
+    return { anchor: null, followBottom };
+};
+
 const onViewportResize = (newHeight: number) => {
     if (!container.value || newHeight === viewportHeight.value) return;
-    const anchor = captureAnchor();
+    const { anchor, followBottom } = captureLayoutChange();
     viewportHeight.value = newHeight;
     updateRange();
-    commitModelHeight(
-        anchor,
-        props.maintainBottom && scrollMode === 'followingBottom'
-    );
+    commitModelHeight(anchor, followBottom);
     updateScrollState(0, true);
     emitPrefetchRange();
 };
@@ -1548,11 +1555,8 @@ watch(
 watch(
     () => [props.paddingBottom, props.paddingTop],
     () => {
-        const anchor = captureAnchor();
-        commitModelHeight(
-            anchor,
-            props.maintainBottom && scrollMode === 'followingBottom'
-        );
+        const { anchor, followBottom } = captureLayoutChange();
+        commitModelHeight(anchor, followBottom);
     }
 );
 
