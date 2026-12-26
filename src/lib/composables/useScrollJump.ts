@@ -23,6 +23,21 @@ export interface Or3ScrollRef {
     ) => void;
 }
 
+// Vue exposes the same method on the component ref. Keep the existing index
+// private and let it expire with the method, without retaining the component.
+const jumpIndexes = new WeakMap<
+    Or3ScrollRef['scrollToItemKey'],
+    ReadonlyMap<string | number, number>
+>();
+
+/** @internal Used only by Or3Scroll, outside the package entry point. */
+export function registerJumpIndex(
+    scroll: Or3ScrollRef['scrollToItemKey'],
+    index: ReadonlyMap<string | number, number>
+) {
+    jumpIndexes.set(scroll, index);
+}
+
 export interface UseScrollJumpOptions<T> {
     scrollerRef: Ref<Or3ScrollRef | null>;
     items: Ref<T[]>;
@@ -53,8 +68,17 @@ export function useScrollJump<T>(options: UseScrollJumpOptions<T>) {
           }
         | undefined;
 
-    const findIndex = (id: string | number) =>
-        items.value.findIndex((item) => getItemId(item) === id);
+    const findIndex = (id: string | number) => {
+        const rows = items.value;
+        const scroller = scrollerRef.value;
+        const index = scroller && jumpIndexes.get(scroller.scrollToItemKey)?.get(id);
+        // The component may still have the previous render's keys, or its
+        // itemKey may differ from getItemId. Only trust a current match.
+        if (index != null && index < rows.length && getItemId(rows[index]) === id) {
+            return index;
+        }
+        return rows.findIndex((item) => getItemId(item) === id);
+    };
 
     const completeJump = async (
         id: string | number,

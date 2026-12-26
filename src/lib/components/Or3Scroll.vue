@@ -10,6 +10,7 @@ import {
     type ComponentPublicInstance,
 } from 'vue';
 import { VirtualizerEngine } from '../core/virtualizer';
+import { registerJumpIndex } from '../composables/useScrollJump';
 import { resizeObserverManager } from '../measurement/observer';
 import type {
     Or3ScrollItemKey,
@@ -1315,6 +1316,7 @@ const scrollToItemKey = (
     const index = indexByKey.get(key);
     if (index !== undefined) scrollToIndex(index, opts);
 };
+registerJumpIndex(scrollToItemKey, indexByKey);
 
 /**
  * Capture a portable viewport memento. Consumers can retain it per workspace
