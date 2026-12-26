@@ -74,7 +74,9 @@ const startIndex = ref(0);
 const endIndex = ref(-1);
 const offsetY = ref(0);
 const totalHeight = ref(0);
-const committedTrackHeight = ref(0);
+// Track writes are synchronous. Keep the last commit for subsequent renders
+// without scheduling a row render when only the track height changes.
+let committedTrackHeight = 0;
 const debugScrollTop = ref(0);
 
 let latestScrollTop = 0;
@@ -255,10 +257,9 @@ const captureAnchor = (): Anchor | null => {
 };
 
 const setCommittedTrackHeight = (height: number) => {
-    const normalized = Math.max(0, height);
-    committedTrackHeight.value = normalized;
+    committedTrackHeight = Math.max(0, height);
     if (track.value) {
-        track.value.style.height = `${normalized + props.paddingTop + props.paddingBottom}px`;
+        track.value.style.height = `${currentCommittedScrollHeight()}px`;
     }
 };
 
@@ -428,7 +429,7 @@ const preserveOrCommitModelHeight = (
 };
 
 const currentCommittedScrollHeight = () =>
-    committedTrackHeight.value + props.paddingTop + props.paddingBottom;
+    committedTrackHeight + props.paddingTop + props.paddingBottom;
 
 const updateScrollState = (deltaY: number, isInternal: boolean) => {
     const target = container.value;
@@ -440,7 +441,7 @@ const updateScrollState = (deltaY: number, isInternal: boolean) => {
     // the translated rows and defer contractions until momentum settles.
     if (touchScrolling && props.paddingBottom > 0 && distance <= viewport) {
         const needed = engine.getTotalHeight() - touchOffset.value;
-        if (needed > committedTrackHeight.value) {
+        if (needed > committedTrackHeight) {
             setCommittedTrackHeight(needed);
             distance = currentCommittedScrollHeight() - bottom;
         }
@@ -518,7 +519,7 @@ const finishScrolling = () => {
     internalScrollTarget = null;
     const modelHeight = engine.getTotalHeight();
     const hasUncommittedLayout =
-        Math.abs(committedTrackHeight.value - modelHeight) >=
+        Math.abs(committedTrackHeight - modelHeight) >=
         MEASUREMENT_EPSILON;
     if (correction && scrollMode !== 'followingBottom') {
         setCommittedTrackHeight(modelHeight);
@@ -1608,10 +1609,7 @@ defineExpose({
         <div
             ref="track"
             class="or3-scroll-track"
-            :style="{
-                height:
-                    committedTrackHeight + paddingTop + paddingBottom + 'px',
-            }"
+            :style="{ height: currentCommittedScrollHeight() + 'px' }"
         >
             <div
                 v-if="loadingHistory"
@@ -1646,6 +1644,7 @@ defineExpose({
 
             <!-- Debug Slot -->
             <slot
+                v-if="$slots.__debug"
                 name="__debug"
                 :start-index="startIndex"
                 :end-index="endIndex"
