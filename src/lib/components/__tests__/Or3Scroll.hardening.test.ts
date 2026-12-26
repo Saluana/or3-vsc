@@ -29,6 +29,62 @@ const items = Array.from({ length: 100 }, (_, id) => ({ id, text: `${id}` }));
 describe('Or3Scroll hardening behavior', () => {
     beforeEach(() => vi.clearAllMocks());
 
+    it('syncs a clamped position without reading anchor rects during bottom follow', async () => {
+        let resize!: (height: number) => void;
+        vi.stubGlobal('ResizeObserver', class {
+            constructor(callback: ResizeObserverCallback) {
+                resize = (height) => callback(
+                    [{ contentRect: { height } } as ResizeObserverEntry],
+                    this
+                );
+            }
+            observe = vi.fn();
+            unobserve = vi.fn();
+            disconnect = vi.fn();
+        });
+        const wrapper = mount(Or3Scroll, {
+            props: {
+                items, itemKey: 'id' as never, estimateHeight: 50,
+                maintainBottom: true, prefetchOverscan: 25,
+            },
+            attachTo: document.body,
+        });
+        const element = wrapper.get('.or3-scroll').element as HTMLElement;
+        const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect');
+        try {
+            await flushPromises();
+            rect.mockClear().mockImplementation(function (this: HTMLElement) {
+                const height = this === element ? 350 : 50;
+                return { top: 0, height, bottom: height } as DOMRect;
+            });
+            expect(element.scrollTop).toBe(4800);
+            element.dispatchEvent(new WheelEvent('wheel', { deltaY: -10 }));
+            // The viewport grew before the native scroll event was delivered.
+            Object.defineProperty(element, 'clientHeight', { value: 350 });
+            element.scrollTop = 4650;
+            resize(350);
+            await flushPromises();
+            expect(wrapper.emitted('prefetchRange')?.slice(-1)[0]?.[0]).toEqual({
+                startIndex: 92, endIndex: 99,
+            });
+            await wrapper.setProps({ paddingBottom: 50 });
+            await flushPromises();
+            expect(element.scrollTop).toBe(4650);
+            expect(rect).not.toHaveBeenCalled();
+
+            element.scrollTop = 1000;
+            element.dispatchEvent(new Event('scroll'));
+            await wrapper.setProps({ paddingTop: 10 });
+            await flushPromises();
+            expect(rect.mock.contexts).toContain(element);
+            expect(rect.mock.contexts.some((node) => node !== element)).toBe(true);
+        } finally {
+            rect.mockRestore();
+            wrapper.unmount();
+            vi.unstubAllGlobals();
+        }
+    });
+
     it('emits a prefetch range without mounting prefetched rows', async () => {
         const wrapper = mount(Or3Scroll, {
             props: {
