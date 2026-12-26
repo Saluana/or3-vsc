@@ -132,7 +132,10 @@ export function useScrollJump<T>(options: UseScrollJumpOptions<T>) {
         });
         activeWait = { generation, settle };
         const history: Promise<WaitOutcome> = Promise.resolve()
-            .then(() => loadHistoryUntil(id, direction))
+            .then(() => {
+                if (generation !== requestGeneration) return;
+                return loadHistoryUntil(id, direction);
+            })
             .then(
                 (): WaitOutcome => ({ kind: 'loaded' }),
                 (error: unknown): WaitOutcome => ({ kind: 'error', error })
