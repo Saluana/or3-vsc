@@ -120,7 +120,7 @@ const engine = new VirtualizerEngine({
     maxWindow: undefined,
 });
 
-const currentKeys: ItemKey[] = [];
+let currentKeys: ItemKey[] = [];
 const indexByKey = new Map<ItemKey, number>();
 const heightByKey = new Map<ItemKey, number>();
 
@@ -936,8 +936,9 @@ const pruneHeightCache = (keys: readonly ItemKey[]) => {
     }
 };
 
-const replaceCurrentKeys = (keys: readonly ItemKey[]) => {
-    currentKeys.splice(0, currentKeys.length, ...keys);
+const replaceCurrentKeys = (keys: ItemKey[]) => {
+    // Adopt the newly built array without passing one argument per row.
+    currentKeys = keys;
     rebuildIndex();
 };
 
@@ -983,31 +984,29 @@ const appendItems = (items: readonly T[], from: number) => {
 };
 
 const prependItems = async (items: readonly T[], count: number, generation: number) => {
-    const records = items.slice(0, count).map((item, index) => ({
-        item,
-        index,
-        key: getItemKey(item),
-    }));
     // Do not mount the production row slot a second time just to measure a
     // history page. Insert cached heights/estimates and let visible observers
     // converge without defeating virtualization or repeating slot side effects.
-    const heights = records.map((record) => heightByKey.get(record.key) ?? NaN);
+    const keys = new Array<ItemKey>(items.length);
+    const heights = new Array<number>(count);
+    for (let index = 0; index < count; index++) {
+        const key = getItemKey(items[index]);
+        keys[index] = key;
+        heights[index] = heightByKey.get(key) ?? NaN;
+    }
     if (isDestroyed || generation !== contentGeneration) return;
     const anchor = captureAnchor();
-    records.forEach((record, index) => {
-        if (!Number.isNaN(heights[index])) {
-            heightByKey.set(record.key, heights[index]);
-        }
-    });
     engine.bulkInsert(0, heights, estimatesFor(items, 0, count));
-    currentKeys.unshift(...records.map((record) => record.key));
+    for (let index = 0; index < currentKeys.length; index++) {
+        keys[count + index] = currentKeys[index];
+    }
     if (engine.getCount() < items.length) {
         engine.setCount(items.length, estimatesFor(items, engine.getCount()));
     }
-    for (let index = currentKeys.length; index < items.length; index++) {
-        currentKeys.push(getItemKey(items[index]));
+    for (let index = count + currentKeys.length; index < items.length; index++) {
+        keys[index] = getItemKey(items[index]);
     }
-    rebuildIndex();
+    replaceCurrentKeys(keys);
     updateRange();
     lastPrefetchStart = -1;
     emitPrefetchRange();

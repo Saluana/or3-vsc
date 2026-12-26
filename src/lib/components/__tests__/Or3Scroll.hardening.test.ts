@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { flushPromises, mount } from '@vue/test-utils';
-import { nextTick, reactive } from 'vue';
+import { markRaw, nextTick, reactive } from 'vue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import Or3Scroll from '../Or3Scroll.vue';
 
@@ -797,6 +797,63 @@ describe('Or3Scroll hardening behavior', () => {
         expect(callbacksForFirstRow[callbacksForFirstRow.length - 1]).not.toBe(
             firstCallback
         );
+        wrapper.unmount();
+    });
+
+    it('indexes large mounts and replacements without retaining removed keys', async () => {
+        const count = 160_000;
+        const wrapper = mount(Or3Scroll, {
+            props: {
+                items: markRaw(Array.from({ length: count }, (_, id) => id)),
+                itemKey: (item: unknown) => item as number,
+                estimateHeight: 50,
+                maintainBottom: false,
+            },
+        });
+        await flushPromises();
+        const element = wrapper.get('.or3-scroll').element as HTMLElement;
+        const api = wrapper.vm as unknown as { scrollToItemKey: (key: number) => void };
+        api.scrollToItemKey(count - 1);
+        expect(element.scrollTop).toBe(count * 50 - 200);
+
+        await wrapper.setProps({
+            items: markRaw(Array.from({ length: count }, (_, id) => count + id)),
+        });
+        await flushPromises();
+        api.scrollToItemKey(count + 10);
+        expect(element.scrollTop).toBe(500);
+        api.scrollToItemKey(0);
+        expect(element.scrollTop).toBe(500);
+        wrapper.unmount();
+    });
+
+    it('keeps the reader anchored across a history page larger than the argument limit', async () => {
+        const count = 160_000;
+        const tail = Array.from({ length: 40 }, (_, id) => count + id);
+        const wrapper = mount(Or3Scroll, {
+            props: {
+                items: tail,
+                itemKey: (item: unknown) => item as number,
+                estimateHeight: 50,
+                maintainBottom: false,
+            },
+        });
+        await flushPromises();
+        const element = wrapper.get('.or3-scroll').element as HTMLElement;
+        const api = wrapper.vm as unknown as { scrollToItemKey: (key: number) => void };
+        api.scrollToItemKey(count + 15);
+        await flushPromises();
+        expect(element.scrollTop).toBe(750);
+
+        await wrapper.setProps({
+            items: markRaw(Array.from({ length: count + tail.length }, (_, id) => id)),
+        });
+        await flushPromises();
+        expect(element.scrollTop).toBe(count * 50 + 750);
+        api.scrollToItemKey(0);
+        expect(element.scrollTop).toBe(0);
+        api.scrollToItemKey(count + 10);
+        expect(element.scrollTop).toBe((count + 10) * 50);
         wrapper.unmount();
     });
 
