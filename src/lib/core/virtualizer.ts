@@ -438,7 +438,7 @@ export class VirtualizerEngine {
     }
 
     private rebuildPrefixSums(): void {
-        const effectiveHeights = new Float64Array(this.capacity);
+        const effectiveHeights = new Float64Array(this.count);
         for (let i = 0; i < this.count; i++) {
             effectiveHeights[i] = this.getEffectiveHeight(i);
         }
