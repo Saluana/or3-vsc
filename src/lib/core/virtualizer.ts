@@ -136,7 +136,7 @@ export class VirtualizerEngine {
 
         const oldCount = this.count;
         const newCount = oldCount + insertCount;
-        this.ensureCapacity(newCount);
+        this.ensureCapacity(newCount, 'defer');
 
         this.heights.copyWithin(at + insertCount, at, oldCount);
         this.flags.copyWithin(at + insertCount, at, oldCount);
@@ -167,7 +167,7 @@ export class VirtualizerEngine {
         this.assertHeightList(heights);
         const nextCount = heights.length;
         this.shrinkCapacityForReplacement(nextCount);
-        this.ensureCapacity(nextCount);
+        this.ensureCapacity(nextCount, 'defer');
         for (let i = 0; i < nextCount; i++) {
             const height = heights[i];
             this.heights[i] = height;
@@ -405,7 +405,10 @@ export class VirtualizerEngine {
         this.prefixSums = new FenwickTree(targetCapacity);
     }
 
-    private ensureCapacity(required: number): void {
+    private ensureCapacity(
+        required: number,
+        prefixBuild: 'immediate' | 'defer' = 'immediate'
+    ): void {
         if (required <= this.capacity) return;
 
         let nextCapacity = Math.max(16, this.capacity || 0);
@@ -424,12 +427,9 @@ export class VirtualizerEngine {
         this.estimates = nextEstimates;
         this.capacity = nextCapacity;
 
-        const effectiveHeights = new Float64Array(nextCapacity);
-        for (let i = 0; i < this.count; i++) {
-            effectiveHeights[i] = this.getEffectiveHeight(i);
-        }
         this.prefixSums = new FenwickTree(nextCapacity);
-        this.prefixSums.build(effectiveHeights);
+        // Bulk edits rebuild once the final row order and count are known.
+        if (prefixBuild === 'immediate') this.rebuildPrefixSums();
     }
 
     private rebuildPrefixSums(): void {

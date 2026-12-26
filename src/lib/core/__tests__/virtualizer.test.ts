@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { FenwickTree } from '../fenwick';
 import { VirtualizerEngine } from '../virtualizer';
 
 describe('VirtualizerEngine', () => {
@@ -234,6 +235,42 @@ describe('VirtualizerEngine', () => {
     expect(range.endIndex).toBe(19);
   });
 
+  it('builds prefixes once per growing bulk edit and preserves them on setCount growth', () => {
+    engine.setCount(16, [12, 23]);
+    engine.setHeight(1, 0);
+    const build = vi.spyOn(FenwickTree.prototype, 'build');
+    try {
+      engine.bulkInsert(1, [NaN, 7], [8, 9]);
+      expect(build).toHaveBeenCalledTimes(1);
+      expect(engine.getCapacity()).toBe(32);
+      expect(engine.getMeasuredHeight(3)).toBe(0);
+      expect(engine.getOffsetForIndex(4)).toBe(27);
+      expect(engine.findIndexForOffset(27)).toBe(4);
+      engine.setHeight(3, NaN);
+      expect(engine.getOffsetForIndex(4)).toBe(50);
+
+      engine.replaceHeights([0, NaN, ...Array(31).fill(2)], [3, 11]);
+      expect(build).toHaveBeenCalledTimes(2);
+      expect(engine.getCapacity()).toBe(64);
+      expect(engine.getTotalHeight()).toBe(73);
+      engine.setCount(65);
+      expect(engine.getOffsetForIndex(33)).toBe(73);
+      expect(engine.getTotalHeight()).toBe(73 + 32 * 50);
+      engine.setHeight(0, NaN);
+      expect(engine.getOffsetForIndex(2)).toBe(14);
+    } finally {
+      build.mockRestore();
+    }
+  });
+
+  it('rejects invalid growing edits before resizing or changing prefixes', () => {
+    engine.setCount(16);
+    expect(() => engine.bulkInsert(8, [0, Infinity])).toThrow(RangeError);
+    expect(() => engine.replaceHeights([...Array(16).fill(1), -1])).toThrow(RangeError);
+    expect(engine.getCapacity()).toBe(16);
+    expect(engine.getTotalHeight()).toBe(800);
+  });
+
   it('matches a naive height array across mixed list mutations', () => {
     let seed = 0x12345678;
     const random = () => {
@@ -276,8 +313,9 @@ describe('VirtualizerEngine', () => {
         const values = Array.from({ length: 1 + Math.floor(random() * 4) }, () =>
           random() < 0.35 ? NaN : 10 + Math.floor(random() * 190)
         );
-        engine.bulkInsert(0, values);
-        naive.unshift(...values.map((height) => Number.isNaN(height) ? estimate : height));
+        const at = Math.floor(random() * (naive.length + 1));
+        engine.bulkInsert(at, values);
+        naive.splice(at, 0, ...values.map((height) => Number.isNaN(height) ? estimate : height));
       } else {
         const values = Array.from({ length: Math.floor(random() * 24) }, () =>
           random() < 0.35 ? NaN : 10 + Math.floor(random() * 190)
