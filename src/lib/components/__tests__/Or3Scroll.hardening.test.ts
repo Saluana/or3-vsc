@@ -178,6 +178,63 @@ describe('Or3Scroll hardening behavior', () => {
         wrapper.unmount();
     });
 
+    it('reads offscreen arbitrary keys once and skips reconciliation for recreated keys', async () => {
+        const rows = reactive(items.map(({ id }) => ({ meta: { id } })));
+        let reads = 0;
+        const key = (row: typeof rows[number]) => {
+            if (row.meta.id === 80) reads++;
+            return row.meta.id;
+        };
+        const estimate = vi.fn(() => 50);
+        const wrapper = mount(Or3Scroll, {
+            props: {
+                items: rows,
+                itemKey: key as never,
+                mutationMode: 'arbitrary',
+                estimateItemHeight: estimate,
+                maintainBottom: false,
+                overscan: 0,
+            },
+            attachTo: document.body,
+        });
+        try {
+            await nextTick();
+            expect(reads).toBe(1);
+            reads = 0;
+            estimate.mockClear();
+            await wrapper.setProps({
+                items: rows.slice(),
+                itemKey: ((row: typeof rows[number]) => key(row)) as never,
+                rowContentRevision: 1,
+            });
+            expect(reads).toBe(1);
+            expect(estimate).not.toHaveBeenCalled();
+
+            reads = 0;
+            rows[85].meta.id = 185;
+            await nextTick();
+            expect(reads).toBe(1);
+            expect(estimate).toHaveBeenCalledTimes(rows.length);
+            const list = wrapper.get('.or3-scroll').element as HTMLElement;
+            const api = wrapper.vm as unknown as { scrollToItemKey(key: number): void };
+            api.scrollToItemKey(85);
+            await nextTick();
+            expect(list.scrollTop).toBe(0);
+            api.scrollToItemKey(185);
+            await nextTick();
+            expect(list.scrollTop).toBe(4250);
+
+            await wrapper.setProps({
+                itemKey: ((row: typeof rows[number]) => row.meta.id + 1000) as never,
+            });
+            api.scrollToItemKey(1010);
+            await nextTick();
+            expect(list.scrollTop).toBe(500);
+        } finally {
+            wrapper.unmount();
+        }
+    });
+
     it('reconciles measured heights by key after a middle reorder', async () => {
         const initial = items.slice(0, 6);
         const wrapper = mount(Or3Scroll, {
