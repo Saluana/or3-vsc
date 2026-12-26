@@ -104,10 +104,13 @@ export class FenwickTree {
     this.assertIndex(oldCount - 1);
     if (count >= oldCount) return;
 
-    this.tree.fill(0, count + 1, oldCount);
-    // Clear the last old row and its ancestors, even in spare capacity.
-    for (let i = oldCount; i <= this.capacity; i += i & -i) {
-      this.tree[i] = 0;
+    // For a single removal the rebuild below overwrites every affected cell.
+    if (oldCount > count + 1) {
+      this.tree.fill(0, count + 1, oldCount);
+      // Clear the last old row and its ancestors, even in spare capacity.
+      for (let i = oldCount; i <= this.capacity; i += i & -i) {
+        this.tree[i] = 0;
+      }
     }
 
     // Rebuild ancestors of the first removed row from intact prefix blocks.

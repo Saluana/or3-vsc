@@ -57,8 +57,13 @@ export class VirtualizerEngine {
         // the Fenwick tree so later growth cannot resurrect stale measurements.
         if (count < oldCount) {
             this.prefixSums.truncate(count, oldCount);
-            this.heights.fill(NaN, count, oldCount);
-            this.flags.fill(0, count, oldCount);
+            if (oldCount === count + 1) {
+                this.heights[count] = NaN;
+                this.flags[count] = 0;
+            } else {
+                this.heights.fill(NaN, count, oldCount);
+                this.flags.fill(0, count, oldCount);
+            }
             this.count = count;
             return;
         }
