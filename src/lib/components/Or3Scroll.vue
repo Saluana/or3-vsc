@@ -108,6 +108,7 @@ let resetFrameTwo = 0;
 let userScrollEndTimeout: ReturnType<typeof setTimeout> | null = null;
 let scrollEndGeneration = 0;
 let contentGeneration = 0;
+let activeContentKey = props.contentKey;
 let resetGeneration = 0;
 let jumpGeneration = 0;
 let reachedTop = false;
@@ -964,7 +965,8 @@ const reconcileAll = (
     lastPrefetchStart = -1;
     emitPrefetchRange();
     if (isMounted) {
-        preserveOrCommitModelHeight(anchor, shouldFollow);
+        // A reused key in a new epoch must not pull browsing away from the top.
+        preserveOrCommitModelHeight(clearMeasurements ? null : anchor, shouldFollow);
         refreshStructuralScrollState();
         if (shouldFollow && !clearMeasurements) settleLayout(contentGeneration);
     }
@@ -1054,6 +1056,10 @@ const syncItems = async (watchedKeys?: ItemKey[]) => {
     const items = props.items;
     const nextCount = items.length;
     const oldCount = currentKeys.length;
+
+    // The content watcher will rebuild from the same props. Match Vue's
+    // Object.is change check and the watcher's strict comparison for ±0.
+    if (activeContentKey !== props.contentKey && !Object.is(activeContentKey, props.contentKey)) return;
 
     if (oldCount === 0) {
         reconcileAll(items, false, watchedKeys);
@@ -1174,6 +1180,7 @@ const settleLayout = (generation: number, remaining = 3) => {
 };
 
 const resetForNewContent = () => {
+    activeContentKey = props.contentKey;
     cancelSmoothBottom();
     contentGeneration++;
     jumpGeneration++;
