@@ -178,6 +178,42 @@ describe('Or3Scroll hardening behavior', () => {
         wrapper.unmount();
     });
 
+    it('reconciles measured heights by key after a middle reorder', async () => {
+        const initial = items.slice(0, 6);
+        const wrapper = mount(Or3Scroll, {
+            props: {
+                items: initial,
+                itemKey: 'id' as never,
+                estimateHeight: 50,
+                overscan: 1000,
+                maintainBottom: false,
+                mutationMode: 'arbitrary',
+            },
+            attachTo: document.body,
+        });
+        await nextTick();
+        const measuredIndexOne = observeMock.mock.calls.find(
+            ([element]) => (element as HTMLElement).dataset.index === '1'
+        );
+        expect(measuredIndexOne).toBeTruthy();
+        measuredIndexOne?.[1]({
+            borderBoxSize: [{ blockSize: 90 }],
+        } as unknown as ResizeObserverEntry);
+        await nextTick();
+
+        await wrapper.setProps({
+            items: [initial[0], initial[2], initial[3], initial[4], initial[1], initial[5]],
+        });
+        await nextTick();
+        (wrapper.vm as unknown as {
+            scrollToItemKey: (key: number) => void;
+        }).scrollToItemKey(3);
+        await nextTick();
+
+        expect((wrapper.find('.or3-scroll').element as HTMLElement).scrollTop).toBe(100);
+        wrapper.unmount();
+    });
+
     it('skips retained keys only when both pruning caches are empty', () => {
         const wrapper = mount(Or3Scroll, {
             props: { items: [], itemKey: 'id' as never },
@@ -239,42 +275,6 @@ describe('Or3Scroll hardening behavior', () => {
         } finally {
             wrapper.unmount();
         }
-    });
-
-    it('reconciles measured heights by key after a middle reorder', async () => {
-        const initial = items.slice(0, 6);
-        const wrapper = mount(Or3Scroll, {
-            props: {
-                items: initial,
-                itemKey: 'id' as never,
-                estimateHeight: 50,
-                overscan: 1000,
-                maintainBottom: false,
-                mutationMode: 'arbitrary',
-            },
-            attachTo: document.body,
-        });
-        await nextTick();
-        const measuredIndexOne = observeMock.mock.calls.find(
-            ([element]) => (element as HTMLElement).dataset.index === '1'
-        );
-        expect(measuredIndexOne).toBeTruthy();
-        measuredIndexOne?.[1]({
-            borderBoxSize: [{ blockSize: 90 }],
-        } as unknown as ResizeObserverEntry);
-        await nextTick();
-
-        await wrapper.setProps({
-            items: [initial[0], initial[2], initial[3], initial[4], initial[1], initial[5]],
-        });
-        await nextTick();
-        (wrapper.vm as unknown as {
-            scrollToItemKey: (key: number) => void;
-        }).scrollToItemKey(3);
-        await nextTick();
-
-        expect((wrapper.find('.or3-scroll').element as HTMLElement).scrollTop).toBe(100);
-        wrapper.unmount();
     });
 
     it('reconciles an in-place same-length reorder in arbitrary mode', async () => {
