@@ -29,6 +29,69 @@ const items = Array.from({ length: 100 }, (_, id) => ({ id, text: `${id}` }));
 describe('Or3Scroll hardening behavior', () => {
     beforeEach(() => vi.clearAllMocks());
 
+    it('skips retained keys only when both pruning caches are empty', () => {
+        const wrapper = mount(Or3Scroll, {
+            props: { items: [], itemKey: 'id' as never },
+        });
+        // Isolate pruning from Vue's later ref cleanup on unmount.
+        const { pruneHeightCache, heightByKey, setItemRef } = wrapper.vm as unknown as {
+            pruneHeightCache: (keys: number[]) => void;
+            heightByKey: Map<number, number>;
+            setItemRef: (index: number, item: { id: number }) => (el: HTMLElement) => void;
+        };
+        try {
+            const keys = [1];
+            const readKey = vi.fn(() => 1);
+            Object.defineProperty(keys, 0, { get: readKey });
+            pruneHeightCache(keys);
+            expect(readKey).not.toHaveBeenCalled();
+
+            heightByKey.set(1, 60);
+            heightByKey.set(2, 80);
+            pruneHeightCache(keys);
+            expect([...heightByKey]).toEqual([[1, 60]]);
+            heightByKey.clear();
+
+            const keep = setItemRef(0, { id: 1 });
+            const drop = setItemRef(1, { id: 2 });
+            const row = document.createElement('div');
+            drop(row);
+            pruneHeightCache(keys);
+            expect(unobserveMock).toHaveBeenCalledWith(row);
+            expect(setItemRef(0, { id: 1 })).toBe(keep);
+            expect(setItemRef(1, { id: 2 })).not.toBe(drop);
+        } finally {
+            wrapper.unmount();
+        }
+    });
+
+    it('keeps stable measurements across replacement and forgets dropped keys', async () => {
+        const wrapper = mount(Or3Scroll, {
+            props: {
+                items: [{ id: 1 }, { id: 2 }],
+                itemKey: 'id' as never,
+                estimateHeight: 50,
+                maintainBottom: false,
+            },
+        });
+        try {
+            await flushPromises();
+            const row = wrapper.get('[data-index="0"]').element;
+            const observation = observeMock.mock.calls.find(([el]) => el === row);
+            observation?.[1]({ borderBoxSize: [{ blockSize: 80 }] });
+            await flushPromises();
+            const track = () => wrapper.get('.or3-scroll-track').attributes('style');
+            expect(track()).toContain('height: 130px');
+            await wrapper.setProps({ items: [{ id: 3 }, { id: 1 }] });
+            expect(track()).toContain('height: 130px');
+            await wrapper.setProps({ items: [{ id: 3 }] });
+            await wrapper.setProps({ items: [{ id: 3 }, { id: 1 }] });
+            expect(track()).toContain('height: 100px');
+        } finally {
+            wrapper.unmount();
+        }
+    });
+
     it('emits a prefetch range without mounting prefetched rows', async () => {
         const wrapper = mount(Or3Scroll, {
             props: {
