@@ -945,8 +945,7 @@ const replaceCurrentKeys = (keys: readonly ItemKey[]) => {
 const reconcileAll = (items: readonly T[], clearMeasurements = false) => {
     const shouldFollow =
         props.maintainBottom && scrollMode === 'followingBottom' && !isUserScrolling;
-    // A reused key in a new epoch must not pull browsing away from the top.
-    const anchor = shouldFollow || clearMeasurements ? null : captureAnchor();
+    const anchor = shouldFollow ? null : captureAnchor();
     const keys = items.map(getItemKey);
     if (clearMeasurements) heightByKey.clear();
     pruneHeightCache(keys);
@@ -959,7 +958,8 @@ const reconcileAll = (items: readonly T[], clearMeasurements = false) => {
     lastPrefetchStart = -1;
     emitPrefetchRange();
     if (isMounted) {
-        preserveOrCommitModelHeight(anchor, shouldFollow);
+        // A reused key in a new epoch must not pull browsing away from the top.
+        preserveOrCommitModelHeight(clearMeasurements ? null : anchor, shouldFollow);
         refreshStructuralScrollState();
         if (shouldFollow && !clearMeasurements) settleLayout(contentGeneration);
     }
@@ -1018,14 +1018,14 @@ const prependItems = async (items: readonly T[], count: number, generation: numb
 };
 
 const syncItems = async () => {
-    // The content watcher will rebuild from the same props. Match Vue's
-    // Object.is change check and the watcher's strict comparison for ±0.
-    if (activeContentKey !== props.contentKey && !Object.is(activeContentKey, props.contentKey)) return;
-
     const generation = ++contentGeneration;
     const items = props.items;
     const nextCount = items.length;
     const oldCount = currentKeys.length;
+
+    // The content watcher will rebuild from the same props. Match Vue's
+    // Object.is change check and the watcher's strict comparison for ±0.
+    if (activeContentKey !== props.contentKey && !Object.is(activeContentKey, props.contentKey)) return;
 
     if (oldCount === 0) {
         reconcileAll(items);
