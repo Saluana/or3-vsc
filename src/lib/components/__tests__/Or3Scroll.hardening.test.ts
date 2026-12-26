@@ -400,6 +400,73 @@ describe('Or3Scroll hardening behavior', () => {
         wrapper.unmount();
     });
 
+    it.each([false, true])('isolates track growth while following the tail (debug=%s)', async (debug) => {
+        vi.stubEnv('MODE', 'development');
+        vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
+        const rows = items.slice();
+        const renderRow = vi.fn(({ item }) => item.text);
+        const renderDebug = vi.fn(() => null);
+        const wrapper = mount(Or3Scroll, {
+            props: {
+                items: rows,
+                itemKey: 'id' as never,
+                estimateHeight: 50,
+                overscan: 0,
+                tailCount: 0,
+                prefetchOverscan: 100,
+                maintainBottom: true,
+                rowContentRevision: 0,
+            },
+            slots: { default: renderRow, ...(debug && { __debug: renderDebug }) },
+            attachTo: document.body,
+        });
+        try {
+            await flushPromises();
+            vi.runAllTimers();
+            await flushPromises();
+            const tail = wrapper.get('[data-index="99"]').element;
+            const resize = observeMock.mock.calls.find(([el]) => el === tail)![1];
+            const track = wrapper.get('.or3-scroll-track').element as HTMLElement;
+            const counts = () => ['scroll', 'reachBottom', 'prefetchRange'].map(
+                event => wrapper.emitted(event)?.length ?? 0
+            );
+            const initial = counts();
+            renderRow.mockClear();
+            resize({ borderBoxSize: [{ blockSize: 51 }] });
+            await flushPromises();
+            expect(track.style.height).toBe('5001px');
+            expect(wrapper.element.scrollTop).toBe(4801);
+            expect(counts()).toEqual(initial);
+            if (debug) {
+                expect(renderDebug).toHaveBeenLastCalledWith(expect.objectContaining({
+                    totalHeight: 5001, scrollTop: 4801,
+                }));
+            } else {
+                expect(renderRow).not.toHaveBeenCalled();
+            }
+
+            rows[99] = { id: 99, text: 'updated' };
+            await wrapper.setProps({ rowContentRevision: 1 });
+            expect(tail.textContent).toBe('updated');
+            expect(track.style.height).toBe('5001px');
+            expect(wrapper.find('[data-index="96"]').exists()).toBe(true);
+            resize({ borderBoxSize: [{ blockSize: 110 }] });
+            await flushPromises();
+            vi.runAllTimers();
+            await flushPromises();
+            expect(wrapper.find('[data-index="96"]').exists()).toBe(false);
+            expect(counts()[2]).toBe(initial[2] + 1);
+            await wrapper.setProps({ paddingTop: 10, paddingBottom: 20 });
+            await flushPromises();
+            expect(track.style.height).toBe('5090px');
+            expect(wrapper.element.scrollTop).toBe(4890);
+        } finally {
+            wrapper.unmount();
+            vi.useRealTimers();
+            vi.unstubAllEnvs();
+        }
+    });
+
     it('emits a scroll event when bottom-pinned growth first makes the list scrollable', async () => {
         // Match the browser order: observer microtasks run before animation frames.
         vi.stubEnv('MODE', 'development');
