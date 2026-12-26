@@ -216,6 +216,33 @@ describe('VirtualizerEngine', () => {
     expect(engine.getTotalHeight()).toBe(25);
   });
 
+  it('forgets removed rows across retained and released replacement storage', () => {
+    for (const count of [128, 256]) {
+      engine.setCount(count);
+      engine.setHeight(3, 99);
+      engine.setHeight(count - 1, 0);
+      engine.replaceHeights([10, 0, NaN], [40, 40, 15]);
+
+      expect(engine.getCapacity()).toBe(count === 128 ? 128 : 16);
+      expect(engine.getMeasuredHeight(1)).toBe(0);
+      expect(engine.getOffsetForIndex(2)).toBe(10);
+      expect(engine.findIndexForOffset(10)).toBe(2);
+      expect(engine.getTotalHeight()).toBe(25);
+
+      engine.setCount(count, [7]);
+      expect(engine.getMeasuredHeight(3)).toBeUndefined();
+      expect(engine.getMeasuredHeight(count - 1)).toBeUndefined();
+      expect(engine.getOffsetForIndex(4)).toBe(32);
+      expect(engine.getTotalHeight()).toBe(32 + (count - 4) * 50);
+
+      engine.replaceHeights([]);
+      expect(engine.getCapacity()).toBe(count === 128 ? 128 : 0);
+      expect(engine.getTotalHeight()).toBe(0);
+      engine.setCount(4);
+      expect(engine.getTotalHeight()).toBe(200);
+    }
+  });
+
   it('never lets tail capping remove rows required by the viewport', () => {
     const tailEngine = new VirtualizerEngine({
       estimateHeight: 100,

@@ -403,6 +403,8 @@ export class VirtualizerEngine {
         this.flags = new Uint8Array(targetCapacity);
         this.estimates = new Float64Array(targetCapacity);
         this.prefixSums = new FenwickTree(targetCapacity);
+        // Fresh storage has no previous rows for replaceHeights to clear.
+        this.count = 0;
     }
 
     private ensureCapacity(required: number): void {
