@@ -963,6 +963,35 @@ const reconcileAll = (items: readonly T[], clearMeasurements = false) => {
     }
 };
 
+const truncateKeys = (count: number) => {
+    // For large cuts, rebuild from the smaller prefix instead of deleting
+    // most of the index one key at a time.
+    if (currentKeys.length - count > count) {
+        currentKeys.length = count;
+        rebuildIndex();
+        for (const cache of [heightByKey, pendingUpdates, pendingObservations]) {
+            for (const key of cache.keys()) {
+                if (!indexByKey.has(key)) cache.delete(key);
+            }
+        }
+        for (const [key, setter] of itemRefSetters) {
+            if (!indexByKey.has(key)) setter(null);
+        }
+        return;
+    }
+
+    // Retained indices don't move. Use the row's normal unmount cleanup
+    // to release its observer, pending observation, element and ref setter.
+    for (let index = count; index < currentKeys.length; index++) {
+        const key = currentKeys[index];
+        indexByKey.delete(key);
+        heightByKey.delete(key);
+        pendingUpdates.delete(key);
+        itemRefSetters.get(key)?.(null);
+    }
+    currentKeys.length = count;
+};
+
 const appendItems = (items: readonly T[], from: number) => {
     const shouldFollow =
         props.maintainBottom && scrollMode === 'followingBottom' && !isUserScrolling;
@@ -1013,35 +1042,6 @@ const prependItems = async (items: readonly T[], count: number, generation: numb
     emitPrefetchRange();
     preserveOrCommitModelHeight(anchor, false);
     refreshStructuralScrollState();
-};
-
-const truncateKeys = (count: number) => {
-    // For large cuts, rebuild from the smaller prefix instead of deleting
-    // most of the index one key at a time.
-    if (currentKeys.length - count > count) {
-        currentKeys.length = count;
-        rebuildIndex();
-        for (const cache of [heightByKey, pendingUpdates, pendingObservations]) {
-            for (const key of cache.keys()) {
-                if (!indexByKey.has(key)) cache.delete(key);
-            }
-        }
-        for (const [key, setter] of itemRefSetters) {
-            if (!indexByKey.has(key)) setter(null);
-        }
-        return;
-    }
-
-    // Retained indices don't move. Use the row's normal unmount cleanup
-    // to release its observer, pending observation, element and ref setter.
-    for (let index = count; index < currentKeys.length; index++) {
-        const key = currentKeys[index];
-        indexByKey.delete(key);
-        heightByKey.delete(key);
-        pendingUpdates.delete(key);
-        itemRefSetters.get(key)?.(null);
-    }
-    currentKeys.length = count;
 };
 
 const syncItems = async () => {
